@@ -13,6 +13,7 @@ import (
 
 	"github.com/BahtiyarB/ccmon/internal/api"
 	"github.com/BahtiyarB/ccmon/internal/paths"
+	"github.com/BahtiyarB/ccmon/internal/source"
 	"github.com/BahtiyarB/ccmon/internal/source/claudecode"
 	"github.com/BahtiyarB/ccmon/internal/store"
 	"github.com/BahtiyarB/ccmon/internal/tui"
@@ -223,7 +224,12 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "ccmon:", err)
 		return 1
 	}
-	srv := api.NewServer(store.New(eventsDir), nil)
+	// TranscriptSource discovers sessions started before hooks were installed
+	// (FR7): empty ProjectsDir defaults to ~/.claude/projects; a missing
+	// directory yields no matches (filepath.Glob tolerates it), so serve
+	// still starts cleanly.
+	extra := []source.Source{&claudecode.TranscriptSource{}}
+	srv := api.NewServer(store.New(eventsDir), extra)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
