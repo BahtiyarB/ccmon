@@ -176,9 +176,12 @@ func (b *builder) snapshot(now time.Time) State {
 }
 
 func (s *sessAcc) session(now time.Time) Session {
+	status := s.effectiveStatus(now)
+	forceStop := status == SessionStale || status == SessionEnded
+
 	tasks := make([]Task, 0, len(s.tasks))
 	for _, t := range s.tasks {
-		tasks = append(tasks, Task{
+		task := Task{
 			ID:        t.id,
 			SessionID: t.sessionID,
 			Type:      t.typ,
@@ -187,7 +190,12 @@ func (s *sessAcc) session(now time.Time) Session {
 			StartedAt: t.startedAt,
 			EndedAt:   t.endedAt,
 			OutputRef: t.outputRef,
-		})
+		}
+		if forceStop && task.Status == TaskRunning {
+			task.Status = TaskStopped
+			task.EndedAt = s.lastActivity
+		}
+		tasks = append(tasks, task)
 	}
 	sortTasks(tasks)
 	return Session{
@@ -195,7 +203,7 @@ func (s *sessAcc) session(now time.Time) Session {
 		Harness:      s.harness,
 		Project:      s.project,
 		Title:        s.title,
-		Status:       s.effectiveStatus(now),
+		Status:       status,
 		LastActivity: s.lastActivity,
 		Tasks:        tasks,
 	}

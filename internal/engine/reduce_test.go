@@ -208,3 +208,39 @@ func TestReduce_Tasks(t *testing.T) {
 		t.Errorf("task Title = %q, want %q", s.Tasks[0].Title, "npm test")
 	}
 }
+
+func TestReduce_OpenTasksStopped(t *testing.T) {
+	// Case A: session goes stale while a task is still running.
+	sid := "s1"
+	evtsA := []event.Event{
+		promptEv(at(0), sid, "long job"),
+		taskStartEv(at(1*time.Second), sid, "shell-1", event.TaskShell, "sleep 999"),
+	}
+	nowA := at(1 * time.Second).Add(10*time.Minute + 1*time.Second)
+	sA := Reduce(evtsA, nowA).Sessions[0]
+	if sA.Status != SessionStale {
+		t.Fatalf("session status = %q, want %q", sA.Status, SessionStale)
+	}
+	if len(sA.Tasks) != 1 || sA.Tasks[0].Status != TaskStopped {
+		t.Fatalf("stale open task = %+v, want stopped", sA.Tasks)
+	}
+	if !sA.Tasks[0].EndedAt.Equal(sA.LastActivity) {
+		t.Errorf("stopped task EndedAt = %v, want %v", sA.Tasks[0].EndedAt, sA.LastActivity)
+	}
+
+	// Case B: session_ended while a task is still running.
+	sid2 := "s2"
+	evtsB := []event.Event{
+		promptEv(at(0), sid2, "job"),
+		taskStartEv(at(1*time.Second), sid2, "sub-1", event.TaskSubagent, "agent"),
+		ev(at(2*time.Second), sid2, event.KindSessionEnded),
+	}
+	nowB := at(3 * time.Second)
+	sB := Reduce(evtsB, nowB).Sessions[0]
+	if sB.Status != SessionEnded {
+		t.Fatalf("session status = %q, want %q", sB.Status, SessionEnded)
+	}
+	if len(sB.Tasks) != 1 || sB.Tasks[0].Status != TaskStopped {
+		t.Fatalf("ended open task = %+v, want stopped", sB.Tasks)
+	}
+}
