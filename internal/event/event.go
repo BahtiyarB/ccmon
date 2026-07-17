@@ -26,6 +26,7 @@ const (
 	TaskShell    TaskType = "shell"
 	TaskSubagent TaskType = "subagent"
 	TaskWorkflow TaskType = "workflow"
+	TaskTodo     TaskType = "todo" // TaskCreated/Completed todo-list items
 )
 
 type TaskStatus string

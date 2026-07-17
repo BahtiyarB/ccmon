@@ -88,14 +88,14 @@ func ParseHookInput(stdin []byte, now time.Time) (event.Event, bool) {
 		base.Kind = event.KindTaskStarted
 		base.Task = &event.TaskRef{
 			ID:    in.TaskID,
-			Type:  event.TaskWorkflow,
+			Type:  event.TaskTodo,
 			Title: taskTitle(in),
 		}
 	case "TaskCompleted":
 		base.Kind = event.KindTaskEnded
 		base.Task = &event.TaskRef{
 			ID:     in.TaskID,
-			Type:   event.TaskWorkflow,
+			Type:   event.TaskTodo,
 			Title:  taskTitle(in),
 			Status: event.StatusCompleted,
 		}

@@ -115,7 +115,7 @@ func TestParseHookInput_Golden(t *testing.T) {
 				SessionID: "sess-abc123", Project: `D:\AI\Projects\demo`,
 				Kind: event.KindTaskStarted,
 				Task: &event.TaskRef{
-					ID: "wf-5", Type: event.TaskWorkflow, Title: "Nightly build",
+					ID: "wf-5", Type: event.TaskTodo, Title: "Nightly build",
 				},
 			},
 		},
@@ -126,7 +126,7 @@ func TestParseHookInput_Golden(t *testing.T) {
 				SessionID: "sess-abc123", Project: `D:\AI\Projects\demo`,
 				Kind: event.KindTaskEnded,
 				Task: &event.TaskRef{
-					ID: "wf-5", Type: event.TaskWorkflow, Title: "Nightly build",
+					ID: "wf-5", Type: event.TaskTodo, Title: "Nightly build",
 					Status: event.StatusCompleted,
 				},
 			},
