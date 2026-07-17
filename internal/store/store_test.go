@@ -1,0 +1,80 @@
+package store_test
+
+import (
+	"fmt"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/BahtiyarB/ccmon/internal/event"
+	"github.com/BahtiyarB/ccmon/internal/store"
+)
+
+// mkEvent builds a minimal valid event for store tests.
+func mkEvent(ts time.Time, sid string, kind event.Kind) event.Event {
+	return event.Event{
+		V:         1,
+		TS:        ts,
+		Harness:   "claude-code",
+		SessionID: sid,
+		Kind:      kind,
+	}
+}
+
+func TestAppendReadAllOrdersByDay(t *testing.T) {
+	s := store.New(t.TempDir())
+	day1 := time.Date(2026, 7, 16, 23, 0, 0, 0, time.UTC)
+	day2 := time.Date(2026, 7, 17, 1, 0, 0, 0, time.UTC)
+	// Append the later day first; ReadAll must still return day1 before day2
+	// (filename order), proving chronological ordering across day files.
+	if err := s.Append(mkEvent(day2, "s1", event.KindTurnEnded)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Append(mkEvent(day1, "s1", event.KindSessionStarted)); err != nil {
+		t.Fatal(err)
+	}
+	events, skipped, err := s.ReadAll()
+	if err != nil {
+		t.Fatalf("ReadAll: %v", err)
+	}
+	if skipped != 0 {
+		t.Fatalf("skipped = %d, want 0", skipped)
+	}
+	if len(events) != 2 {
+		t.Fatalf("len(events) = %d, want 2", len(events))
+	}
+	if events[0].Kind != event.KindSessionStarted || events[1].Kind != event.KindTurnEnded {
+		t.Fatalf("ReadAll not ordered by day file: got %q then %q", events[0].Kind, events[1].Kind)
+	}
+}
+
+func TestConcurrentAppendNoInterleaving(t *testing.T) {
+	s := store.New(t.TempDir())
+	base := time.Date(2026, 7, 17, 10, 0, 0, 0, time.UTC) // same day => one file => max contention
+	const workers, perWorker = 4, 100
+	var wg sync.WaitGroup
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func(w int) {
+			defer wg.Done()
+			for i := 0; i < perWorker; i++ {
+				if err := s.Append(mkEvent(base, fmt.Sprintf("s%d", w), event.KindPromptSubmitted)); err != nil {
+					t.Errorf("Append: %v", err)
+					return
+				}
+			}
+		}(w)
+	}
+	wg.Wait()
+
+	events, skipped, err := s.ReadAll()
+	if err != nil {
+		t.Fatalf("ReadAll: %v", err)
+	}
+	if skipped != 0 {
+		t.Fatalf("skipped = %d, want 0 (interleaved writes corrupted a line)", skipped)
+	}
+	if len(events) != workers*perWorker {
+		t.Fatalf("len(events) = %d, want %d", len(events), workers*perWorker)
+	}
+}
