@@ -45,12 +45,14 @@ func TestServeEmbeddedPanel(t *testing.T) {
 
 	cases := []struct {
 		path        string
+		wantStatus  int
 		wantBodySub string // substring expected in body ("" = skip body check)
-		wantCTSub   string // substring expected in Content-Type
+		wantCTSub   string // substring expected in Content-Type ("" = skip check)
 	}{
-		{"/", `id="app"`, "text/html"},
-		{"/app.js", "", "javascript"},
-		{"/style.css", "", "css"},
+		{"/", http.StatusOK, `id="app"`, "text/html"},
+		{"/app.js", http.StatusOK, "", "javascript"},
+		{"/style.css", http.StatusOK, "", "css"},
+		{"/does-not-exist", http.StatusNotFound, "", ""},
 	}
 	for _, tc := range cases {
 		resp, err := http.Get(base + tc.path)
@@ -60,11 +62,13 @@ func TestServeEmbeddedPanel(t *testing.T) {
 		body, _ := io.ReadAll(resp.Body)
 		resp.Body.Close()
 
-		if resp.StatusCode != http.StatusOK {
-			t.Errorf("GET %s: status = %d, want 200", tc.path, resp.StatusCode)
+		if resp.StatusCode != tc.wantStatus {
+			t.Errorf("GET %s: status = %d, want %d", tc.path, resp.StatusCode, tc.wantStatus)
 		}
-		if ct := resp.Header.Get("Content-Type"); !strings.Contains(ct, tc.wantCTSub) {
-			t.Errorf("GET %s: Content-Type = %q, want substring %q", tc.path, ct, tc.wantCTSub)
+		if tc.wantCTSub != "" {
+			if ct := resp.Header.Get("Content-Type"); !strings.Contains(ct, tc.wantCTSub) {
+				t.Errorf("GET %s: Content-Type = %q, want substring %q", tc.path, ct, tc.wantCTSub)
+			}
 		}
 		if tc.wantBodySub != "" && !strings.Contains(string(body), tc.wantBodySub) {
 			t.Errorf("GET %s: body missing %q", tc.path, tc.wantBodySub)

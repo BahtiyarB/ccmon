@@ -3,13 +3,21 @@
 // ccmon web panel — vanilla JS, SSE-driven. Data comes only from /api/*.
 
 const GROUPS = [
-  { key: "working", label: "Working", match: (s) => s.status === "working" || s.status === "stale" },
-  { key: "waiting_input", label: "Waiting for input", match: (s) => s.status === "waiting_input" },
-  { key: "idle", label: "Idle", match: (s) => s.status === "idle" },
-  { key: "ended", label: "Done", match: (s) => s.status === "ended" },
+  { key: "working", label: "Çalışıyor", match: (s) => s.status === "working" || s.status === "stale" },
+  { key: "waiting_input", label: "Girdi bekliyor", match: (s) => s.status === "waiting_input" },
+  { key: "idle", label: "Boşta", match: (s) => s.status === "idle" },
+  { key: "ended", label: "Bitti", match: (s) => s.status === "ended" },
 ];
 
 const TASK_ICON = { shell: "$", subagent: "◆", workflow: "⚙" };
+
+// Display labels only — status keys and CSS classes (st--*, dot--*) are unchanged.
+const TASK_STATUS_LABEL = {
+  running: "çalışıyor",
+  completed: "tamamlandı",
+  failed: "başarısız",
+  stopped: "durduruldu",
+};
 
 const el = {
   sessions: document.getElementById("sessions"),
@@ -105,7 +113,7 @@ function renderSession(s) {
   if (s.status === "stale") {
     const badge = document.createElement("span");
     badge.className = "badge";
-    badge.textContent = "stale";
+    badge.textContent = "durgun";
     head.append(badge);
   }
 
@@ -148,7 +156,7 @@ function renderTask(t) {
 
   const status = document.createElement("span");
   status.className = "task__status st--" + t.status;
-  status.textContent = t.status;
+  status.textContent = TASK_STATUS_LABEL[t.status] || t.status;
   btn.append(status);
 
   const dur = document.createElement("span");
@@ -202,7 +210,7 @@ function closeOutput() {
 el.outputClose.addEventListener("click", closeOutput);
 
 function setConn(on) {
-  el.conn.textContent = on ? "live" : "offline";
+  el.conn.textContent = on ? "bağlı" : "bağlantı koptu";
   el.conn.className = "conn " + (on ? "conn--on" : "conn--off");
 }
 
