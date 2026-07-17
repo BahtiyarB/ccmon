@@ -328,3 +328,108 @@ func TestReduce_SessionGroupingAndDeterminism(t *testing.T) {
 		t.Errorf("Reduce is not deterministic for identical input")
 	}
 }
+
+func TestReduce_SessionStartedOnExistingSessionIsNoOp(t *testing.T) {
+	sid := "s1"
+	t0, t1, t2 := at(0), at(1*time.Second), at(2*time.Second)
+	evts := []event.Event{
+		ev(t0, sid, event.KindSessionStarted),
+		promptEv(t1, sid, "ilk başlık"),
+		ev(t2, sid, event.KindSessionStarted), // repeated session_started on an existing session
+	}
+	got := Reduce(evts, t2)
+	if len(got.Sessions) != 1 {
+		t.Fatalf("expected 1 session, got %d", len(got.Sessions))
+	}
+	s := got.Sessions[0]
+	if s.Status != SessionWorking {
+		t.Errorf("Status = %q, want %q", s.Status, SessionWorking)
+	}
+	if s.Title != "ilk başlık" {
+		t.Errorf("Title = %q, want %q", s.Title, "ilk başlık")
+	}
+	if !s.LastActivity.Equal(t2) {
+		t.Errorf("LastActivity = %v, want %v", s.LastActivity, t2)
+	}
+}
+
+func TestReduce_NotificationPostponesIdle(t *testing.T) {
+	sid := "s1"
+	turnEnd := at(2 * time.Second)
+	notif := at(4 * time.Minute)
+	evts := []event.Event{
+		ev(at(0), sid, event.KindSessionStarted),
+		promptEv(at(1*time.Second), sid, "hi"),
+		ev(turnEnd, sid, event.KindTurnEnded),
+		ev(notif, sid, event.KindNotification),
+	}
+
+	// 5:01 after turn_ended, but only 1:01 after the notification: the
+	// notification's LastActivity postpones idle.
+	now := turnEnd.Add(5*time.Minute + 1*time.Second)
+	if s := Reduce(evts, now).Sessions[0]; s.Status != SessionWaitingInput {
+		t.Errorf("at 5:01 after turn_ended Status = %q, want %q", s.Status, SessionWaitingInput)
+	}
+	// 5:01 after the notification itself -> idle.
+	now = notif.Add(5*time.Minute + 1*time.Second)
+	if s := Reduce(evts, now).Sessions[0]; s.Status != SessionIdle {
+		t.Errorf("at 5:01 after notification Status = %q, want %q", s.Status, SessionIdle)
+	}
+}
+
+func TestReduce_TaskEndedWithoutStart(t *testing.T) {
+	sid := "s1"
+	t1 := at(1 * time.Second)
+	e := taskEndEv(t1, sid, "orphan", event.StatusFailed)
+	e.Task.Type = event.TaskShell
+	evts := []event.Event{
+		ev(at(0), sid, event.KindSessionStarted),
+		e,
+	}
+	s := Reduce(evts, t1).Sessions[0]
+	if len(s.Tasks) != 1 {
+		t.Fatalf("expected 1 task, got %d", len(s.Tasks))
+	}
+	tk := s.Tasks[0]
+	if tk.ID != "orphan" {
+		t.Errorf("ID = %q, want %q", tk.ID, "orphan")
+	}
+	if tk.Status != TaskFailed {
+		t.Errorf("Status = %q, want %q", tk.Status, TaskFailed)
+	}
+	if !tk.StartedAt.Equal(t1) {
+		t.Errorf("StartedAt = %v, want %v", tk.StartedAt, t1)
+	}
+	if !tk.EndedAt.Equal(t1) {
+		t.Errorf("EndedAt = %v, want %v", tk.EndedAt, t1)
+	}
+}
+
+func TestReduce_ExactThresholdBoundary(t *testing.T) {
+	t.Run("waiting_input at exactly IdleAfter is not idle", func(t *testing.T) {
+		sid := "s1"
+		evts := []event.Event{
+			ev(at(0), sid, event.KindSessionStarted),
+			promptEv(at(1*time.Second), sid, "hi"),
+			ev(at(2*time.Second), sid, event.KindTurnEnded),
+		}
+		turnEnd := at(2 * time.Second)
+		now := turnEnd.Add(5 * time.Minute) // exactly IdleAfter, not >
+		if s := Reduce(evts, now).Sessions[0]; s.Status != SessionWaitingInput {
+			t.Errorf("at exactly 5:00 Status = %q, want %q", s.Status, SessionWaitingInput)
+		}
+	})
+
+	t.Run("working at exactly StaleAfter is not stale", func(t *testing.T) {
+		sid := "s1"
+		evts := []event.Event{
+			ev(at(0), sid, event.KindSessionStarted),
+			promptEv(at(1*time.Second), sid, "build it"),
+		}
+		last := at(1 * time.Second)
+		now := last.Add(10 * time.Minute) // exactly StaleAfter, not >
+		if s := Reduce(evts, now).Sessions[0]; s.Status != SessionWorking {
+			t.Errorf("at exactly 10:00 Status = %q, want %q", s.Status, SessionWorking)
+		}
+	})
+}
