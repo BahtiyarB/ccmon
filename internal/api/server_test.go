@@ -93,3 +93,47 @@ func TestStateEndpoint(t *testing.T) {
 		t.Errorf("last_activity = %v, want %v", sess.LastActivity, end)
 	}
 }
+
+func TestTaskOutputEndpoint(t *testing.T) {
+	outFile := filepath.Join(t.TempDir(), "t1.output")
+	if err := os.WriteFile(outFile, []byte("line1\nline2\nline3\n"), 0o644); err != nil {
+		t.Fatalf("write output: %v", err)
+	}
+	base := testNow.Add(-time.Minute)
+	s := newTestServer(t,
+		event.Event{V: 1, TS: base, Harness: "claude-code", SessionID: "sess-1", Kind: event.KindSessionStarted},
+		event.Event{V: 1, TS: base.Add(time.Second), Harness: "claude-code", SessionID: "sess-1",
+			Kind: event.KindTaskStarted,
+			Task: &event.TaskRef{ID: "t1", Type: event.TaskShell, Title: "echo hi", OutputRef: outFile}},
+		event.Event{V: 1, TS: base.Add(2 * time.Second), Harness: "claude-code", SessionID: "sess-1",
+			Kind: event.KindTaskStarted,
+			Task: &event.TaskRef{ID: "t2", Type: event.TaskShell, Title: "no output"}},
+	)
+	s.now = func() time.Time { return testNow }
+
+	ts := httptest.NewServer(s.routes())
+	defer ts.Close()
+
+	// existing output file, last 2 lines
+	body, code := getBody(t, ts.URL+"/api/tasks/t1/output?tail=2")
+	if code != http.StatusOK {
+		t.Fatalf("t1 status = %d, want 200", code)
+	}
+	if body != "line2\nline3" {
+		t.Errorf("t1 body = %q, want %q", body, "line2\nline3")
+	}
+
+	// unknown id -> 404
+	if _, code := getBody(t, ts.URL+"/api/tasks/does-not-exist/output"); code != http.StatusNotFound {
+		t.Errorf("missing id status = %d, want 404", code)
+	}
+
+	// task without output_ref -> 200 empty
+	body, code = getBody(t, ts.URL+"/api/tasks/t2/output")
+	if code != http.StatusOK {
+		t.Fatalf("t2 status = %d, want 200", code)
+	}
+	if body != "" {
+		t.Errorf("t2 body = %q, want empty", body)
+	}
+}
