@@ -1,8 +1,10 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -12,6 +14,7 @@ import (
 
 	"github.com/BahtiyarB/ccmon/internal/engine"
 	"github.com/BahtiyarB/ccmon/internal/event"
+	"github.com/BahtiyarB/ccmon/internal/paths"
 	"github.com/BahtiyarB/ccmon/internal/store"
 )
 
@@ -135,5 +138,101 @@ func TestTaskOutputEndpoint(t *testing.T) {
 	}
 	if body != "" {
 		t.Errorf("t2 body = %q, want empty", body)
+	}
+}
+
+func TestListenBindsLoopbackOnly(t *testing.T) {
+	ln, err := listen(0)
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	defer ln.Close()
+	addr, ok := ln.Addr().(*net.TCPAddr)
+	if !ok {
+		t.Fatalf("addr type = %T, want *net.TCPAddr", ln.Addr())
+	}
+	if !addr.IP.IsLoopback() {
+		t.Errorf("bound IP = %v, want loopback", addr.IP)
+	}
+}
+
+// waitServeInfo polls serve.json until want(info) holds or the deadline passes.
+func waitServeInfo(t *testing.T, path string, want func(ServeInfo) bool) ServeInfo {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if info, err := readServeInfo(path); err == nil && want(info) {
+			return info
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("serve.json condition not met at %s", path)
+	return ServeInfo{}
+}
+
+func TestRunServeJSONLifecycle(t *testing.T) {
+	s := newTestServer(t) // sets CCMON_DIR to a fresh temp dir
+	s.now = func() time.Time { return testNow }
+	servePath, err := paths.ServeFile()
+	if err != nil {
+		t.Fatalf("serve file: %v", err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	type runResult struct {
+		port int
+		err  error
+	}
+	done := make(chan runResult, 1)
+	go func() {
+		p, err := s.Run(ctx, 0)
+		done <- runResult{p, err}
+	}()
+
+	info := waitServeInfo(t, servePath, func(i ServeInfo) bool { return i.PID == os.Getpid() })
+	if info.Port <= 0 {
+		t.Errorf("serve.json port = %d, want > 0", info.Port)
+	}
+
+	cancel()
+	res := <-done
+	if res.err != nil {
+		t.Fatalf("run returned error: %v", res.err)
+	}
+	if res.port != info.Port {
+		t.Errorf("run port = %d, want %d", res.port, info.Port)
+	}
+	if _, err := os.Stat(servePath); !os.IsNotExist(err) {
+		t.Errorf("serve.json still present after shutdown (stat err = %v)", err)
+	}
+}
+
+func TestRunCleansStaleServeJSON(t *testing.T) {
+	s := newTestServer(t)
+	s.now = func() time.Time { return testNow }
+	s.alive = func(int) bool { return false } // treat any recorded pid as dead
+	servePath, err := paths.ServeFile()
+	if err != nil {
+		t.Fatalf("serve file: %v", err)
+	}
+	if err := writeServeInfo(servePath, ServeInfo{Port: 65000, PID: 999999}); err != nil {
+		t.Fatalf("seed stale serve.json: %v", err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		_, err := s.Run(ctx, 0)
+		done <- err
+	}()
+
+	info := waitServeInfo(t, servePath, func(i ServeInfo) bool { return i.PID == os.Getpid() })
+	if info.Port == 65000 {
+		t.Errorf("stale serve.json was not replaced (port still 65000)")
+	}
+
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("run returned error: %v", err)
 	}
 }

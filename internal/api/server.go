@@ -6,14 +6,18 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
+	"runtime"
 	"strconv"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/BahtiyarB/ccmon/internal/engine"
 	"github.com/BahtiyarB/ccmon/internal/event"
+	"github.com/BahtiyarB/ccmon/internal/paths"
 	"github.com/BahtiyarB/ccmon/internal/source"
 	"github.com/BahtiyarB/ccmon/internal/store"
 )
@@ -29,6 +33,7 @@ type Server struct {
 	store   *store.Store
 	extra   []source.Source
 	now     func() time.Time
+	alive   func(pid int) bool
 	hub     *sseHub
 	nudgeCh chan struct{}
 
@@ -43,6 +48,7 @@ func NewServer(st *store.Store, extra []source.Source) *Server {
 		store:   st,
 		extra:   extra,
 		now:     time.Now,
+		alive:   pidAlive,
 		hub:     newHub(),
 		nudgeCh: make(chan struct{}, 1),
 	}
@@ -235,4 +241,124 @@ func (s *Server) fanInExtra(ctx context.Context) <-chan event.Event {
 		}(ch)
 	}
 	return out
+}
+
+func listen(port int) (net.Listener, error) {
+	return net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+}
+
+func writeServeInfo(path string, info ServeInfo) error {
+	data, err := json.Marshal(info)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, data, 0o644)
+}
+
+func readServeInfo(path string) (ServeInfo, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return ServeInfo{}, err
+	}
+	var info ServeInfo
+	if err := json.Unmarshal(data, &info); err != nil {
+		return ServeInfo{}, err
+	}
+	return info, nil
+}
+
+// cleanupStaleServe removes a serve.json whose process is gone; if a live
+// server owns it, it returns an error. A missing file is fine.
+func (s *Server) cleanupStaleServe(path string) error {
+	info, err := readServeInfo(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return removeServeFile(path) // corrupt/unreadable -> treat as stale
+	}
+	if s.alive(info.PID) {
+		return fmt.Errorf("ccmon serve already running (pid %d, port %d)", info.PID, info.Port)
+	}
+	return removeServeFile(path)
+}
+
+// removeServeFile deletes path, retrying briefly on Windows transient
+// sharing-violation errors (e.g. antivirus or indexer momentarily holding a
+// handle open on the just-written file). A missing file is not an error.
+func removeServeFile(path string) error {
+	var err error
+	for i := 0; i < 20; i++ {
+		err = os.Remove(path)
+		if err == nil || os.IsNotExist(err) {
+			return nil
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	return err
+}
+
+// pidAlive reports whether a process with the given pid currently exists.
+func pidAlive(pid int) bool {
+	if pid <= 0 {
+		return false
+	}
+	p, err := os.FindProcess(pid)
+	if err != nil {
+		return false // Windows: OpenProcess failed -> gone
+	}
+	if runtime.GOOS == "windows" {
+		_ = p.Release()
+		return true
+	}
+	return p.Signal(syscall.Signal(0)) == nil
+}
+
+// Run cleans any stale serve.json, prunes old spool files, binds the loopback
+// listener, writes serve.json, serves until ctx is cancelled, then removes
+// serve.json. It returns the port it listened on.
+func (s *Server) Run(ctx context.Context, port int) (int, error) {
+	servePath, err := paths.ServeFile()
+	if err != nil {
+		return 0, fmt.Errorf("resolve serve file: %w", err)
+	}
+	if err := s.cleanupStaleServe(servePath); err != nil {
+		return 0, err
+	}
+	if err := s.store.Prune(s.now(), 7*24*time.Hour); err != nil {
+		fmt.Fprintf(os.Stderr, "ccmon: prune failed: %v\n", err)
+	}
+	ln, err := listen(port)
+	if err != nil {
+		return 0, fmt.Errorf("listen: %w", err)
+	}
+	actualPort := ln.Addr().(*net.TCPAddr).Port
+	if err := writeServeInfo(servePath, ServeInfo{Port: actualPort, PID: os.Getpid()}); err != nil {
+		_ = ln.Close()
+		return actualPort, fmt.Errorf("write serve file: %w", err)
+	}
+	fmt.Fprintf(os.Stdout, "ccmon serve listening on http://127.0.0.1:%d\n", actualPort)
+
+	loopCtx, loopCancel := context.WithCancel(ctx)
+	go s.runLoop(loopCtx)
+
+	httpSrv := &http.Server{Handler: s.routes()}
+	serveErr := make(chan error, 1)
+	go func() { serveErr <- httpSrv.Serve(ln) }()
+
+	var runErr error
+	select {
+	case <-ctx.Done():
+	case err := <-serveErr:
+		if err != nil && err != http.ErrServerClosed {
+			runErr = err
+		}
+	}
+
+	loopCancel()
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	_ = httpSrv.Shutdown(shutdownCtx)
+	_ = removeServeFile(servePath)
+	return actualPort, runErr
 }
