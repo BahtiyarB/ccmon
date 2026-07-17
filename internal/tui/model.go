@@ -13,6 +13,8 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/BahtiyarB/ccmon/internal/engine"
+	"github.com/BahtiyarB/ccmon/internal/event"
+	"github.com/BahtiyarB/ccmon/internal/nest"
 	"github.com/BahtiyarB/ccmon/internal/store"
 )
 
@@ -51,10 +53,15 @@ const (
 const recomputeInterval = 20 * time.Second
 
 // taskEntry pairs a task with its parent session, so a display title can fall
-// back to the session title (and, from there, the task id).
+// back to the session title (and, from there, the task id). A workflow entry
+// also carries its folded subagent children plus the binding-derived effective
+// transcript directory and children-done flag (see internal/nest).
 type taskEntry struct {
-	task    engine.Task
-	session engine.Session
+	task         engine.Task
+	session      engine.Session
+	children     []engine.Task
+	effectiveRef string
+	childrenDone bool
 }
 
 // taskGroup is one session's task entries for the grouped task-centric lists.
@@ -71,7 +78,10 @@ func groupEntries(state engine.State, running bool) []taskGroup {
 	bySession := make(map[string]*taskGroup)
 	var order []string
 	for _, sess := range state.Sessions {
-		for _, t := range sess.Tasks {
+		// Fold workflow-subagent children out of the top-level list; the cursor
+		// then indexes only top-level cards (children ride on their workflow).
+		b := nest.Session(sess.Tasks)
+		for _, t := range b.TopLevel {
 			if (t.Status == engine.TaskRunning) != running {
 				continue
 			}
@@ -81,7 +91,13 @@ func groupEntries(state engine.State, running bool) []taskGroup {
 				bySession[sess.ID] = g
 				order = append(order, sess.ID)
 			}
-			g.entries = append(g.entries, taskEntry{task: t, session: sess})
+			e := taskEntry{task: t, session: sess}
+			if t.Type == event.TaskWorkflow {
+				e.children = b.Children[t.ID]
+				e.effectiveRef = b.EffectiveRef[t.ID]
+				e.childrenDone = b.ChildrenDone[t.ID]
+			}
+			g.entries = append(g.entries, e)
 		}
 	}
 	groups := make([]taskGroup, 0, len(order))
@@ -150,6 +166,10 @@ type Model struct {
 	runningCursor  int
 	finishedCursor int
 
+	// expanded holds the workflow task ids whose folded child rows are shown;
+	// Enter toggles the selected workflow card (task-centric view).
+	expanded map[string]bool
+
 	// Old (v1) session/task browser state — reachable via the "s" key.
 	selectedSession int
 	selectedTask    int
@@ -162,7 +182,7 @@ type Model struct {
 
 // NewModel returns an empty model ready to receive StateMsg updates.
 func NewModel() Model {
-	return Model{focus: focusSessions}
+	return Model{focus: focusSessions, expanded: map[string]bool{}}
 }
 
 // Init implements tea.Model. The model is driven entirely by externally sent
@@ -215,6 +235,15 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				m.focus = focusTasks
 			} else {
 				m.focus = focusSessions
+			}
+			return m, nil
+		}
+		// Task-centric: Enter folds/unfolds the selected workflow card.
+		if task, ok := m.currentTask(); ok && task.Type == event.TaskWorkflow {
+			if m.expanded[task.ID] {
+				delete(m.expanded, task.ID)
+			} else {
+				m.expanded[task.ID] = true
 			}
 		}
 		return m, nil

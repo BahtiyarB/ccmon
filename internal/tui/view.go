@@ -66,6 +66,13 @@ func (m Model) renderTaskCentric() string {
 			}
 			lines = append(lines, line)
 			flat++
+			// An expanded workflow card unfolds its bound children as dim,
+			// non-selectable rows (the cursor skips them, like group headers).
+			if e.task.Type == event.TaskWorkflow && m.expanded[e.task.ID] {
+				for _, child := range e.children {
+					lines = append(lines, dimStyle.Render(childRow(child)))
+				}
+			}
 		}
 	}
 	if total == 0 {
@@ -101,15 +108,33 @@ func projectLeaf(project string) string {
 }
 
 // taskEntryLine is the display text after the type/elapsed columns: the entry
-// title, with a finished workflow's "N agents · X tokens" suffix appended.
+// title, with a finished workflow's "N agents · X tokens" suffix and — when the
+// engine left it "stopped" though its children all finished — a
+// "(çocuklar tamam)" note appended.
 func taskEntryLine(e taskEntry) string {
 	title := taskEntryTitle(e)
 	if e.task.Type == event.TaskWorkflow && e.task.Status != engine.TaskRunning {
-		if s := workflowSuffix(e.task); s != "" {
+		if s := workflowSuffix(e.effectiveRef); s != "" {
 			title += " · " + s
+		}
+		if e.task.Status == engine.TaskStopped && e.childrenDone {
+			title += " (çocuklar tamam)"
 		}
 	}
 	return title
+}
+
+// childRow renders one folded workflow child beneath its (expanded) card: the
+// child title (or its type) and a live/frozen elapsed time.
+func childRow(t engine.Task) string {
+	name := sanitizeTitle(t.Title)
+	if name == "" {
+		name = taskTypeLabel(t.Type)
+	}
+	if el := taskElapsed(t); el != "" {
+		return "    ◦ " + name + "  " + el
+	}
+	return "    ◦ " + name
 }
 
 // taskEntryTitle falls back task title -> session title -> task id, matching

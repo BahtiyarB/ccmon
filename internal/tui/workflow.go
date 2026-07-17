@@ -11,8 +11,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/BahtiyarB/ccmon/internal/engine"
 )
 
 // wfSummary is a finished workflow's aggregate counts (agent files that parsed
@@ -39,10 +37,11 @@ var (
 )
 
 // workflowSuffix returns "N agents · X tokens" for a finished workflow whose
-// output_ref is its transcript directory, or "" when the ref is missing, not a
-// directory, or holds no parseable agent-<id>.jsonl files.
-func workflowSuffix(t engine.Task) string {
-	dir := t.OutputRef
+// (effective) transcript directory is dir, or "" when dir is empty, not a
+// directory, or holds no parseable agent-<id>.jsonl files. The caller passes
+// the binding's effective ref so an early-ended workflow that inherited its
+// directory from its children still gets a summary.
+func workflowSuffix(dir string) string {
 	if dir == "" {
 		return ""
 	}

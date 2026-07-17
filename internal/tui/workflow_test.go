@@ -4,9 +4,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-
-	"github.com/BahtiyarB/ccmon/internal/engine"
-	"github.com/BahtiyarB/ccmon/internal/event"
 )
 
 func TestWorkflowSuffix(t *testing.T) {
@@ -24,14 +21,14 @@ func TestWorkflowSuffix(t *testing.T) {
 	write("agent-a.meta.json", `{"agentType":"x"}`+"\n")
 	write("journal.jsonl", `{"x":1}`+"\n")
 
-	got := workflowSuffix(engine.Task{Type: event.TaskWorkflow, Status: engine.TaskCompleted, OutputRef: dir})
+	got := workflowSuffix(dir)
 	want := "2 agents · 2k tokens"
 	if got != want {
 		t.Fatalf("workflowSuffix = %q, want %q", got, want)
 	}
 
-	// A missing/empty output_ref yields no suffix (not a directory).
-	if s := workflowSuffix(engine.Task{Type: event.TaskWorkflow, OutputRef: ""}); s != "" {
+	// A missing/empty ref yields no suffix (not a directory).
+	if s := workflowSuffix(""); s != "" {
 		t.Fatalf("empty ref suffix = %q, want empty", s)
 	}
 }

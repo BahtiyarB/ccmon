@@ -1,0 +1,127 @@
+package tui
+
+import (
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/BahtiyarB/ccmon/internal/engine"
+	"github.com/BahtiyarB/ccmon/internal/event"
+)
+
+// nestWFState builds a single session holding one workflow with two bound
+// subagent children (a1, a2) plus one unbound subagent (loose). A stopped
+// workflow carries no output_ref (the early-ended case) so the directory must
+// be inherited from its children.
+func nestWFState(t *testing.T, wfStatus, childStatus engine.TaskState) engine.State {
+	t.Helper()
+	base := t.TempDir()
+	wfDir := filepath.Join(base, "workflows", "wf_abc")
+	agent := func(a string) string { return filepath.Join(wfDir, "agent-"+a+".jsonl") }
+	loose := filepath.Join(base, "loose", "agent-x.jsonl")
+	start := time.Date(2026, 7, 17, 12, 0, 0, 0, time.UTC)
+	end := start.Add(time.Minute)
+	endedAt := func(s engine.TaskState) time.Time {
+		if s == engine.TaskRunning {
+			return time.Time{}
+		}
+		return end
+	}
+	wfRef := wfDir
+	if wfStatus == engine.TaskStopped {
+		wfRef = ""
+	}
+	tasks := []engine.Task{
+		{ID: "wf-1", Type: event.TaskWorkflow, Title: "kart-testi-fresh", Status: wfStatus, StartedAt: start, EndedAt: endedAt(wfStatus), OutputRef: wfRef},
+		{ID: "a1", Type: event.TaskSubagent, Title: "researcher", Status: childStatus, StartedAt: start, EndedAt: endedAt(childStatus), OutputRef: agent("a1")},
+		{ID: "a2", Type: event.TaskSubagent, Title: "writer", Status: childStatus, StartedAt: start, EndedAt: endedAt(childStatus), OutputRef: agent("a2")},
+		{ID: "loose", Type: event.TaskSubagent, Title: "loose one", Status: childStatus, StartedAt: start, EndedAt: endedAt(childStatus), OutputRef: loose},
+	}
+	return engine.State{Sessions: []engine.Session{{ID: "s0", Title: "sess", Tasks: tasks}}}
+}
+
+func entryByID(entries []taskEntry, id string) (taskEntry, bool) {
+	for _, e := range entries {
+		if e.task.ID == id {
+			return e, true
+		}
+	}
+	return taskEntry{}, false
+}
+
+func TestRunningEntriesExcludeBoundChildren(t *testing.T) {
+	entries := runningEntries(nestWFState(t, engine.TaskRunning, engine.TaskRunning))
+	if len(entries) != 2 {
+		var ids []string
+		for _, e := range entries {
+			ids = append(ids, e.task.ID)
+		}
+		t.Fatalf("runningEntries = %v, want [wf-1 loose] (children folded)", ids)
+	}
+	wf, ok := entryByID(entries, "wf-1")
+	if !ok {
+		t.Fatal("wf-1 missing from top-level")
+	}
+	if len(wf.children) != 2 || wf.children[0].ID != "a1" || wf.children[1].ID != "a2" {
+		t.Fatalf("wf children = %+v, want [a1 a2]", wf.children)
+	}
+	if wf.effectiveRef == "" {
+		t.Fatal("effectiveRef empty, want the workflow directory")
+	}
+	if _, ok := entryByID(entries, "loose"); !ok {
+		t.Error("unbound subagent 'loose' should stay top-level")
+	}
+}
+
+func TestFinishedWorkflowInheritsDirAndChildrenDone(t *testing.T) {
+	entries := finishedEntries(nestWFState(t, engine.TaskStopped, engine.TaskCompleted))
+	wf, ok := entryByID(entries, "wf-1")
+	if !ok {
+		t.Fatal("wf-1 missing from finished top-level")
+	}
+	if wf.effectiveRef == "" {
+		t.Fatal("effectiveRef empty, want inherited wf_<id> directory")
+	}
+	if !wf.childrenDone {
+		t.Fatal("childrenDone = false, want true (both children completed)")
+	}
+	if wf.task.Status != engine.TaskStopped {
+		t.Fatalf("wf status = %q, want stopped (engine status preserved)", wf.task.Status)
+	}
+	if line := taskEntryLine(wf); !strings.Contains(line, "(çocuklar tamam)") {
+		t.Errorf("entry line = %q, want a (çocuklar tamam) suffix", line)
+	}
+}
+
+func TestEnterTogglesWorkflowExpansion(t *testing.T) {
+	m := modelWithState(nestWFState(t, engine.TaskRunning, engine.TaskRunning))
+	task, ok := m.currentTask()
+	if !ok || task.ID != "wf-1" {
+		t.Fatalf("current task = %q (ok=%v), want wf-1", task.ID, ok)
+	}
+	m, cmd := press(t, m, "enter")
+	if cmd != nil {
+		t.Fatalf("enter cmd = %v, want nil", cmd)
+	}
+	if !m.expanded["wf-1"] {
+		t.Fatal("enter did not expand wf-1")
+	}
+	m, _ = press(t, m, "enter")
+	if m.expanded["wf-1"] {
+		t.Fatal("second enter did not collapse wf-1")
+	}
+}
+
+func TestEnterOnNonWorkflowLeavesExpansionUntouched(t *testing.T) {
+	m := modelWithState(nestWFState(t, engine.TaskRunning, engine.TaskRunning))
+	m, _ = press(t, m, "down") // cursor -> loose (unbound subagent)
+	task, _ := m.currentTask()
+	if task.ID != "loose" {
+		t.Fatalf("cursor task = %q, want loose", task.ID)
+	}
+	m, _ = press(t, m, "enter")
+	if len(m.expanded) != 0 {
+		t.Fatalf("expanded = %v, want empty (enter on a non-workflow is inert)", m.expanded)
+	}
+}
