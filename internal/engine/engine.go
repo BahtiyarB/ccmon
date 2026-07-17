@@ -108,6 +108,37 @@ func (b *builder) apply(e event.Event) {
 		s.base = SessionWaitingInput
 	case event.KindSessionEnded:
 		s.base = SessionEnded
+	case event.KindTaskStarted:
+		if e.Task != nil {
+			if _, ok := s.tasks[e.Task.ID]; !ok {
+				s.tasks[e.Task.ID] = &taskAcc{
+					id:        e.Task.ID,
+					sessionID: s.id,
+					typ:       e.Task.Type,
+					title:     e.Task.Title,
+					status:    TaskRunning,
+					startedAt: e.TS,
+					outputRef: e.Task.OutputRef,
+				}
+			}
+		}
+	case event.KindTaskEnded:
+		if e.Task != nil {
+			t := s.tasks[e.Task.ID]
+			if t == nil {
+				t = &taskAcc{
+					id:        e.Task.ID,
+					sessionID: s.id,
+					typ:       e.Task.Type,
+					title:     e.Task.Title,
+					startedAt: e.TS,
+					outputRef: e.Task.OutputRef,
+				}
+				s.tasks[e.Task.ID] = t
+			}
+			t.status = taskStateFromStatus(e.Task.Status)
+			t.endedAt = e.TS
+		}
 	}
 }
 
@@ -132,15 +163,7 @@ func (b *builder) getOrCreate(e event.Event) *sessAcc {
 func (b *builder) snapshot(now time.Time) State {
 	sessions := make([]Session, 0, len(b.sessions))
 	for _, s := range b.sessions {
-		sessions = append(sessions, Session{
-			ID:           s.id,
-			Harness:      s.harness,
-			Project:      s.project,
-			Title:        s.title,
-			Status:       s.effectiveStatus(now),
-			LastActivity: s.lastActivity,
-			Tasks:        make([]Task, 0),
-		})
+		sessions = append(sessions, s.session(now))
 	}
 	sort.SliceStable(sessions, func(i, j int) bool {
 		a, c := sessions[i], sessions[j]
@@ -150,6 +173,52 @@ func (b *builder) snapshot(now time.Time) State {
 		return a.ID < c.ID
 	})
 	return State{Sessions: sessions, GeneratedAt: now}
+}
+
+func (s *sessAcc) session(now time.Time) Session {
+	tasks := make([]Task, 0, len(s.tasks))
+	for _, t := range s.tasks {
+		tasks = append(tasks, Task{
+			ID:        t.id,
+			SessionID: t.sessionID,
+			Type:      t.typ,
+			Title:     t.title,
+			Status:    t.status,
+			StartedAt: t.startedAt,
+			EndedAt:   t.endedAt,
+			OutputRef: t.outputRef,
+		})
+	}
+	sortTasks(tasks)
+	return Session{
+		ID:           s.id,
+		Harness:      s.harness,
+		Project:      s.project,
+		Title:        s.title,
+		Status:       s.effectiveStatus(now),
+		LastActivity: s.lastActivity,
+		Tasks:        tasks,
+	}
+}
+
+func sortTasks(tasks []Task) {
+	sort.SliceStable(tasks, func(i, j int) bool {
+		a, c := tasks[i], tasks[j]
+		ar, cr := a.Status == TaskRunning, c.Status == TaskRunning
+		if ar != cr {
+			return ar // running first
+		}
+		if ar {
+			if !a.StartedAt.Equal(c.StartedAt) {
+				return a.StartedAt.Before(c.StartedAt) // StartedAt ascending
+			}
+			return a.ID < c.ID
+		}
+		if !a.EndedAt.Equal(c.EndedAt) {
+			return a.EndedAt.After(c.EndedAt) // EndedAt descending
+		}
+		return a.ID < c.ID
+	})
 }
 
 func (s *sessAcc) effectiveStatus(now time.Time) SessionStatus {
@@ -188,4 +257,15 @@ func truncateRunes(s string, n int) string {
 		return s
 	}
 	return string(r[:n])
+}
+
+func taskStateFromStatus(st event.TaskStatus) TaskState {
+	switch st {
+	case event.StatusFailed:
+		return TaskFailed
+	case event.StatusStopped:
+		return TaskStopped
+	default: // completed or empty
+		return TaskCompleted
+	}
 }

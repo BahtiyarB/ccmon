@@ -164,3 +164,47 @@ func TestReduce_StaleThreshold(t *testing.T) {
 		t.Errorf("at 10:01 Status = %q, want %q", s.Status, SessionStale)
 	}
 }
+
+func TestReduce_Tasks(t *testing.T) {
+	sid := "s1"
+	evts := []event.Event{
+		ev(at(0), sid, event.KindSessionStarted),
+		promptEv(at(1*time.Second), sid, "run tasks"),
+		taskStartEv(at(2*time.Second), sid, "shell-1", event.TaskShell, "go build ./..."),
+		taskEndEv(at(3*time.Second), sid, "shell-1", event.StatusCompleted),
+		taskStartEv(at(4*time.Second), sid, "sub-1", event.TaskSubagent, "docs agent"),
+		taskEndEv(at(5*time.Second), sid, "sub-1", event.StatusFailed),
+		taskStartEv(at(6*time.Second), sid, "wf-1", event.TaskWorkflow, "workflow"),
+		taskEndEv(at(7*time.Second), sid, "wf-1", event.StatusStopped),
+		taskStartEv(at(8*time.Second), sid, "shell-2", event.TaskShell, "npm test"),
+	}
+	now := at(9 * time.Second)
+	s := Reduce(evts, now).Sessions[0]
+	if len(s.Tasks) != 4 {
+		t.Fatalf("expected 4 tasks, got %d", len(s.Tasks))
+	}
+	// Running first (shell-2), then ended by EndedAt descending.
+	want := []struct {
+		id     string
+		status TaskState
+	}{
+		{"shell-2", TaskRunning},
+		{"wf-1", TaskStopped},
+		{"sub-1", TaskFailed},
+		{"shell-1", TaskCompleted},
+	}
+	for i, w := range want {
+		if s.Tasks[i].ID != w.id || s.Tasks[i].Status != w.status {
+			t.Errorf("task[%d] = (%s,%s), want (%s,%s)", i, s.Tasks[i].ID, s.Tasks[i].Status, w.id, w.status)
+		}
+	}
+	if s.Tasks[0].SessionID != sid {
+		t.Errorf("task SessionID = %q, want %q", s.Tasks[0].SessionID, sid)
+	}
+	if s.Tasks[0].Type != event.TaskShell {
+		t.Errorf("task Type = %q, want %q", s.Tasks[0].Type, event.TaskShell)
+	}
+	if s.Tasks[0].Title != "npm test" {
+		t.Errorf("task Title = %q, want %q", s.Tasks[0].Title, "npm test")
+	}
+}
