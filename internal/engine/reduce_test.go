@@ -265,3 +265,29 @@ func TestReduce_TaskRestart(t *testing.T) {
 		t.Errorf("EndedAt = %v, want zero after restart", s.Tasks[0].EndedAt)
 	}
 }
+
+func TestReduce_UnknownEventsIgnored(t *testing.T) {
+	sid := "s1"
+	// An event with an unrecognized kind must not create or mutate a session.
+	evts := []event.Event{
+		ev(at(0), sid, event.KindSessionStarted),
+		ev(at(1*time.Second), "ghost", event.Kind("totally_unknown")),
+		promptEv(at(2*time.Second), sid, "hi"),
+	}
+	got := Reduce(evts, at(3*time.Second))
+	if len(got.Sessions) != 1 {
+		t.Fatalf("expected 1 session, got %d", len(got.Sessions))
+	}
+	if got.Sessions[0].ID != sid {
+		t.Errorf("session ID = %q, want %q", got.Sessions[0].ID, sid)
+	}
+	// An unknown harness on a known kind is passed through, not dropped
+	// (the engine is harness-agnostic).
+	evts2 := []event.Event{
+		{V: 1, TS: at(0), Harness: "some-other-cli", SessionID: "x", Kind: event.KindSessionStarted},
+	}
+	got2 := Reduce(evts2, at(1*time.Second))
+	if len(got2.Sessions) != 1 || got2.Sessions[0].Harness != "some-other-cli" {
+		t.Fatalf("unknown harness session = %+v, want passthrough", got2.Sessions)
+	}
+}

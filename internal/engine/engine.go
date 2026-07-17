@@ -95,6 +95,9 @@ func (b *builder) apply(e event.Event) {
 	if e.SessionID == "" {
 		return
 	}
+	if !handledKind(e.Kind) {
+		return
+	}
 	s := b.getOrCreate(e)
 	switch e.Kind {
 	case event.KindPromptSubmitted:
@@ -271,6 +274,18 @@ func truncateRunes(s string, n int) string {
 		return s
 	}
 	return string(r[:n])
+}
+
+func handledKind(k event.Kind) bool {
+	switch k {
+	case event.KindSessionStarted, event.KindSessionEnded,
+		event.KindPromptSubmitted, event.KindTurnEnded,
+		event.KindTaskStarted, event.KindTaskEnded,
+		event.KindTaskProgress, event.KindNotification:
+		return true
+	default:
+		return false
+	}
 }
 
 func taskStateFromStatus(st event.TaskStatus) TaskState {
