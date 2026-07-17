@@ -74,21 +74,26 @@ func (s *Server) taskMeta(outputRef string) taskMeta {
 }
 
 // computeTaskMeta parses a subagent transcript file, summing message.usage
-// output_tokens and counting tool_use content blocks. Individual malformed
-// lines are skipped (mirrors the tolerance in
-// internal/source/claudecode.parseTranscriptFile); if no line parses at all,
-// the file is treated as corrupt/non-jsonl and both fields stay nil.
+// output_tokens and counting tool_use content blocks. The file is streamed
+// line-by-line (not read fully into memory) so multi-MB subagent transcripts
+// don't balloon resident memory. Individual malformed lines are skipped
+// (mirrors the tolerance in internal/source/claudecode.parseTranscriptFile);
+// if no line parses at all, the file is treated as corrupt/non-jsonl and both
+// fields stay nil. If the scanner errors out partway (e.g. bufio.ErrTooLong
+// on an oversized line), the counts accumulated from lines read so far are
+// returned rather than discarded — partial data beats nulls.
 func computeTaskMeta(path string) taskMeta {
-	data, err := os.ReadFile(path)
+	f, err := os.Open(path)
 	if err != nil {
 		return taskMeta{}
 	}
+	defer f.Close()
 
 	validLines := 0
 	tokens := 0
 	toolUses := 0
 
-	sc := bufio.NewScanner(bytes.NewReader(data))
+	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 0, 64*1024), 8*1024*1024)
 	for sc.Scan() {
 		line := bytes.TrimSpace(sc.Bytes())
@@ -105,7 +110,7 @@ func computeTaskMeta(path string) taskMeta {
 		}
 		toolUses += countToolUseBlocks(rec.Message.Content)
 	}
-	if sc.Err() != nil || validLines == 0 {
+	if validLines == 0 {
 		return taskMeta{}
 	}
 	return taskMeta{Tokens: &tokens, ToolUses: &toolUses}

@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -126,6 +127,35 @@ func TestTaskMetaEndpointNonJSONLOutputRefYieldsNulls(t *testing.T) {
 	}
 	if meta.Tokens != nil || meta.ToolUses != nil {
 		t.Errorf("meta = %+v, want both nil for non-.jsonl output_ref", meta)
+	}
+}
+
+func TestTaskMetaEndpointOversizedLineYieldsPartialCounts(t *testing.T) {
+	// First line carries real usage/tool_use data and parses fine. The second
+	// line exceeds the scanner's 8 MB per-line buffer, so bufio.Scanner fails
+	// with bufio.ErrTooLong partway through the file. computeTaskMeta must
+	// return the counts accumulated before the failure, not nil.
+	goodLine := `{"type":"assistant","sessionId":"sess-1","message":{"role":"assistant","content":[{"type":"tool_use","id":"tu1","name":"Read","input":{}}],"usage":{"output_tokens":100}}}`
+	oversized := `{"type":"assistant","sessionId":"sess-1","message":{"role":"assistant","content":"` + strings.Repeat("x", 9*1024*1024) + `"}}`
+
+	outFile := filepath.Join(t.TempDir(), "agent-1.jsonl")
+	content := goodLine + "\n" + oversized + "\n"
+	if err := os.WriteFile(outFile, []byte(content), 0o644); err != nil {
+		t.Fatalf("write transcript: %v", err)
+	}
+	s := newMetaTestServer(t, outFile)
+	ts := httptest.NewServer(s.routes())
+	defer ts.Close()
+
+	meta, code := getMeta(t, ts, "agent-1")
+	if code != 200 {
+		t.Fatalf("status = %d, want 200", code)
+	}
+	if meta.Tokens == nil || *meta.Tokens != 100 {
+		t.Errorf("tokens = %v, want 100 (partial count from the line before the oversized one)", meta.Tokens)
+	}
+	if meta.ToolUses == nil || *meta.ToolUses != 1 {
+		t.Errorf("tool_uses = %v, want 1 (partial count from the line before the oversized one)", meta.ToolUses)
 	}
 }
 
