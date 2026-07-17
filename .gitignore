@@ -1,1 +1,25 @@
+# Worktrees
 .worktrees/
+
+# Compiled binaries
+/ccmon
+/ccmon.exe
+*.exe
+*.dll
+*.so
+*.dylib
+
+# Test binaries and coverage output
+*.test
+*.out
+coverage.txt
+
+# Go workspace files
+go.work
+go.work.sum
+
+# Editor / OS noise
+.DS_Store
+
+# Superpowers workflow scratch state
+.superpowers/
