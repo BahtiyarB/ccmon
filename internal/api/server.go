@@ -135,11 +135,14 @@ func parseTail(raw string) int {
 }
 
 func lastLines(data []byte, n int) []byte {
-	trimmed := bytes.TrimRight(data, "\n")
+	trimmed := bytes.TrimRight(data, "\r\n")
 	if len(trimmed) == 0 {
 		return nil
 	}
 	lines := bytes.Split(trimmed, []byte("\n"))
+	for i, line := range lines {
+		lines[i] = bytes.TrimSuffix(line, []byte("\r"))
+	}
 	if len(lines) > n {
 		lines = lines[len(lines)-n:]
 	}

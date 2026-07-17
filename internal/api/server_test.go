@@ -141,6 +141,32 @@ func TestTaskOutputEndpoint(t *testing.T) {
 	}
 }
 
+func TestTaskOutputEndpointStripsCRLF(t *testing.T) {
+	outFile := filepath.Join(t.TempDir(), "t1.output")
+	if err := os.WriteFile(outFile, []byte("line1\r\nline2\r\nline3\r\n"), 0o644); err != nil {
+		t.Fatalf("write output: %v", err)
+	}
+	base := testNow.Add(-time.Minute)
+	s := newTestServer(t,
+		event.Event{V: 1, TS: base, Harness: "claude-code", SessionID: "sess-1", Kind: event.KindSessionStarted},
+		event.Event{V: 1, TS: base.Add(time.Second), Harness: "claude-code", SessionID: "sess-1",
+			Kind: event.KindTaskStarted,
+			Task: &event.TaskRef{ID: "t1", Type: event.TaskShell, Title: "echo hi", OutputRef: outFile}},
+	)
+	s.now = func() time.Time { return testNow }
+
+	ts := httptest.NewServer(s.routes())
+	defer ts.Close()
+
+	body, code := getBody(t, ts.URL+"/api/tasks/t1/output?tail=2")
+	if code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", code)
+	}
+	if body != "line2\nline3" {
+		t.Errorf("body = %q, want %q (no CR characters)", body, "line2\nline3")
+	}
+}
+
 func TestListenBindsLoopbackOnly(t *testing.T) {
 	ln, err := listen(0)
 	if err != nil {

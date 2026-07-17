@@ -130,6 +130,9 @@ func TestExtraSourceEventsMergeIntoState(t *testing.T) {
 	defer cancel()
 	go s.runLoop(ctx)
 
+	ts := httptest.NewServer(s.routes())
+	defer ts.Close()
+
 	fake.events <- event.Event{
 		V: 1, TS: testNow, Harness: "claude-code", SessionID: "sess-extra",
 		Kind: event.KindSessionStarted,
@@ -137,11 +140,9 @@ func TestExtraSourceEventsMergeIntoState(t *testing.T) {
 
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		st := s.computeState(s.now())
-		for _, sess := range st.Sessions {
-			if sess.ID == "sess-extra" {
-				return // found: extra-source event was merged
-			}
+		body, code := getBody(t, ts.URL+"/api/state")
+		if code == http.StatusOK && strings.Contains(body, "sess-extra") {
+			return // found: extra-source event was merged
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
