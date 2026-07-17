@@ -66,14 +66,34 @@ func (s *Server) routes() http.Handler {
 
 // computeState derives the full state on demand from the spool plus any
 // accumulated events from extra sources.
+//
+// The reduce list obeys two invariants:
+//  1. spool events precede extra-source events, so hook-derived facts are
+//     applied before any synthetic ones.
+//  2. extra-source events are dropped entirely for any session the spool
+//     already knows. engine.builder.apply sets session base status LAST-WINS,
+//     so a transcript's synthetic prompt_submitted (applied last) would
+//     otherwise force an ended/waiting session back to "working". The
+//     transcript source exists to surface PRE-HOOK sessions only; a hook-known
+//     session already has its title from the hook prompt, so nothing is lost.
 func (s *Server) computeState(now time.Time) engine.State {
-	events, _, err := s.store.ReadAll()
+	spool, _, err := s.store.ReadAll()
 	if err != nil {
-		events = nil
+		spool = nil
 	}
+	events := spool
 	s.mu.Lock()
 	if len(s.extraEvents) > 0 {
-		events = append(events, s.extraEvents...)
+		known := make(map[string]struct{}, len(spool))
+		for _, e := range spool {
+			known[e.SessionID] = struct{}{}
+		}
+		for _, e := range s.extraEvents {
+			if _, ok := known[e.SessionID]; ok {
+				continue // spool is authoritative for this session
+			}
+			events = append(events, e)
+		}
 	}
 	s.mu.Unlock()
 	return engine.Reduce(events, now)

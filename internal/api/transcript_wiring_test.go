@@ -6,12 +6,15 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/BahtiyarB/ccmon/internal/engine"
+	"github.com/BahtiyarB/ccmon/internal/event"
 	"github.com/BahtiyarB/ccmon/internal/paths"
 	"github.com/BahtiyarB/ccmon/internal/source"
 	"github.com/BahtiyarB/ccmon/internal/source/claudecode"
@@ -128,6 +131,100 @@ func TestServeDiscoversTranscriptSession(t *testing.T) {
 	cancel()
 	if err := <-done; err != nil {
 		t.Fatalf("run returned error: %v", err)
+	}
+}
+
+// TestSpoolAuthoritativeOverExtraSource verifies finding C1: when the spool
+// already knows a session (from hooks), an extra source (the transcript source)
+// emitting a LATER synthetic session_started+prompt_submitted for the SAME id
+// must NOT resurrect it to "working". builder.apply sets base status last-wins,
+// so without the spool-authoritative drop in computeState the transcript's
+// prompt_submitted would override the hook's turn_ended/session_ended.
+//
+// Determinism: extra-source events are delivered in order through one channel
+// and ingested by runLoop sequentially. We append a sentinel event for a
+// DISTINCT, spool-unknown session AFTER the same-id events; once the sentinel
+// session appears in /api/state, the earlier same-id events are guaranteed
+// ingested, so a stable assertion on the hook-known session is safe. The
+// sentinel appearing also re-confirms discovery of genuinely new sessions.
+func TestSpoolAuthoritativeOverExtraSource(t *testing.T) {
+	hookStart := testNow.Add(-3 * time.Minute)
+	hookPrompt := testNow.Add(-2 * time.Minute)
+	hookTerminal := testNow.Add(-1 * time.Minute)
+	extraStart := testNow.Add(-40 * time.Second) // later than every hook event
+	extraPrompt := testNow.Add(-30 * time.Second)
+	sentinelTS := testNow.Add(-10 * time.Second)
+
+	cases := []struct {
+		name         string
+		terminalKind event.Kind
+		wantStatus   engine.SessionStatus
+	}{
+		{"turn_ended stays waiting_input", event.KindTurnEnded, engine.SessionWaitingInput},
+		{"session_ended stays ended", event.KindSessionEnded, engine.SessionEnded},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			const sessID = "sess-hooked"
+			s := newTestServer(t,
+				event.Event{V: 1, TS: hookStart, Harness: "claude-code", SessionID: sessID, Kind: event.KindSessionStarted},
+				event.Event{V: 1, TS: hookPrompt, Harness: "claude-code", SessionID: sessID,
+					Kind: event.KindPromptSubmitted, Raw: json.RawMessage(`{"prompt":"HOOK title wins"}`)},
+				event.Event{V: 1, TS: hookTerminal, Harness: "claude-code", SessionID: sessID, Kind: tc.terminalKind},
+			)
+			s.now = func() time.Time { return testNow }
+
+			// Fake extra source: same-id synthetic events (LATER ts) followed by
+			// a sentinel for a spool-unknown session.
+			fake := &fakeSource{events: make(chan event.Event, 8)}
+			s.extra = []source.Source{fake}
+
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			go s.runLoop(ctx)
+
+			ts := httptest.NewServer(s.routes())
+			defer ts.Close()
+
+			fake.events <- event.Event{V: 1, TS: extraStart, Harness: "claude-code", SessionID: sessID, Kind: event.KindSessionStarted}
+			fake.events <- event.Event{V: 1, TS: extraPrompt, Harness: "claude-code", SessionID: sessID,
+				Kind: event.KindPromptSubmitted, Raw: json.RawMessage(`{"prompt":"TRANSCRIPT should be ignored"}`)}
+			fake.events <- event.Event{V: 1, TS: sentinelTS, Harness: "claude-code", SessionID: "sess-sentinel", Kind: event.KindSessionStarted}
+
+			var st engine.State
+			deadline := time.Now().Add(2 * time.Second)
+			ingested := false
+			for time.Now().Before(deadline) {
+				body, code := getBody(t, ts.URL+"/api/state")
+				if code == http.StatusOK && strings.Contains(body, "sess-sentinel") {
+					if err := json.Unmarshal([]byte(body), &st); err != nil {
+						t.Fatalf("unmarshal state: %v", err)
+					}
+					ingested = true
+					break
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			if !ingested {
+				t.Fatal("sentinel session never appeared; extra events not ingested (discovery broken)")
+			}
+
+			var hooked *engine.Session
+			for i := range st.Sessions {
+				if st.Sessions[i].ID == sessID {
+					hooked = &st.Sessions[i]
+				}
+			}
+			if hooked == nil {
+				t.Fatalf("hook-known session %q missing from state: %+v", sessID, st.Sessions)
+			}
+			if hooked.Status != tc.wantStatus {
+				t.Errorf("status = %q, want %q (spool must be authoritative)", hooked.Status, tc.wantStatus)
+			}
+			if hooked.Title != "HOOK title wins" {
+				t.Errorf("title = %q, want hook prompt title (transcript prompt must be dropped)", hooked.Title)
+			}
+		})
 	}
 }
 
