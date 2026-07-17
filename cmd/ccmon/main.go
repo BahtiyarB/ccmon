@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"time"
 )
 
 // version is the ccmon build version. It defaults to "dev" and is overridden at
@@ -38,7 +39,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "doctor":
 		return runDoctor(args[1:], stdout, stderr)
 	case "emit":
-		return runEmit(args[1:], stdout, stderr)
+		return runEmit(os.Stdin, time.Now())
 	case "serve":
 		return runServe(args[1:], stdout, stderr)
 	case "tui":
@@ -74,12 +75,8 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 	return 1
 }
 
-// runEmit appends a hook event to the spool (issue 003). It must never fail the
+// runEmit is implemented in emit.go (issue 003). It must never fail the
 // calling hook: it returns 0 under all conditions (NFR1).
-func runEmit(args []string, stdout, stderr io.Writer) int {
-	fmt.Fprintln(stderr, "ccmon: emit not implemented")
-	return 0
-}
 
 // runServe runs the local web panel on 127.0.0.1 (issue 006).
 func runServe(args []string, stdout, stderr io.Writer) int {
