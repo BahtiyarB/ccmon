@@ -228,3 +228,48 @@ func Install(settingsPath, binPath string) (InstallResult, error) {
 	}
 	return res, nil
 }
+
+// Uninstall removes every ccmon hook group from settingsPath, leaving all
+// non-ccmon entries intact. If no ccmon group is present the file is left
+// untouched and Changed=false.
+func Uninstall(settingsPath string) (InstallResult, error) {
+	orig, err := readOrEmpty(settingsPath)
+	if err != nil {
+		return InstallResult{}, err
+	}
+	top, err := parseTop(orig)
+	if err != nil {
+		return InstallResult{}, err
+	}
+	hooks, err := parseHooks(top)
+	if err != nil {
+		return InstallResult{}, err
+	}
+	removed := false
+	for name, groups := range hooks {
+		kept := make([]json.RawMessage, 0, len(groups))
+		for _, g := range groups {
+			if groupIsOurs(g) {
+				removed = true
+				continue
+			}
+			kept = append(kept, g)
+		}
+		if len(kept) == 0 {
+			delete(hooks, name)
+		} else {
+			hooks[name] = kept
+		}
+	}
+	if !removed {
+		return InstallResult{Changed: false}, nil
+	}
+	next, err := encodeTop(top, hooks)
+	if err != nil {
+		return InstallResult{}, err
+	}
+	if err := os.WriteFile(settingsPath, next, 0o644); err != nil {
+		return InstallResult{}, fmt.Errorf("write settings: %w", err)
+	}
+	return InstallResult{Changed: true}, nil
+}

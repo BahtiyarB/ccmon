@@ -123,3 +123,73 @@ func TestInstallCorruptJSONNoChange(t *testing.T) {
 		t.Fatalf("no backup should be written on error")
 	}
 }
+
+func TestUninstallByteEquivalentRemainder(t *testing.T) {
+	// Issue 005 Kapsam: uninstall sonrası "dosyanın kalanı bayt-denk korunur".
+	// Install kanonik biçim yazar; Uninstall aynı encodeTop ile yalnız ccmon
+	// gruplarını çıkarır. install -> uninstall -> install baytça kararlıysa,
+	// uninstall ccmon-dışı kalanı (yabancı üst düzey anahtarlar + yabancı hook
+	// grupları, iç anahtar sırası dahil) bayt-bayt korumuş demektir. Bu bir BAYT
+	// karşılaştırmasıdır ve CRLF olarak checkout edilebilen bir golden dosyasına
+	// bağlı olmadığı için Windows'ta da kararlıdır.
+	path := copyToTemp(t, "other-hooks.json")
+	if _, err := claudecode.Install(path, testBin); err != nil {
+		t.Fatalf("install: %v", err)
+	}
+	installed, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read installed: %v", err)
+	}
+	res, err := claudecode.Uninstall(path)
+	if err != nil {
+		t.Fatalf("uninstall: %v", err)
+	}
+	if !res.Changed {
+		t.Fatalf("uninstall should change an installed file")
+	}
+	if _, err := claudecode.Install(path, testBin); err != nil {
+		t.Fatalf("reinstall: %v", err)
+	}
+	reinstalled, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read reinstalled: %v", err)
+	}
+	if string(installed) != string(reinstalled) {
+		t.Fatalf("uninstall must preserve the non-ccmon remainder byte-for-byte; install->uninstall->install is not byte-stable\ninstalled:   %s\nreinstalled: %s", installed, reinstalled)
+	}
+}
+
+func TestUninstallPreservesForeignHooks(t *testing.T) {
+	path := copyToTemp(t, "other-hooks.json")
+	original, _ := os.ReadFile(path)
+
+	if _, err := claudecode.Install(path, testBin); err != nil {
+		t.Fatalf("install: %v", err)
+	}
+	res, err := claudecode.Uninstall(path)
+	if err != nil {
+		t.Fatalf("uninstall: %v", err)
+	}
+	if !res.Changed {
+		t.Fatalf("uninstall should change an installed file")
+	}
+	got, _ := os.ReadFile(path)
+	jsonEqual(t, got, original)
+}
+
+func TestUninstallNoOpWhenAbsent(t *testing.T) {
+	path := copyToTemp(t, "other-hooks.json")
+	before, _ := os.ReadFile(path)
+
+	res, err := claudecode.Uninstall(path)
+	if err != nil {
+		t.Fatalf("uninstall: %v", err)
+	}
+	if res.Changed {
+		t.Fatalf("uninstall on a file without ccmon hooks must be a no-op")
+	}
+	after, _ := os.ReadFile(path)
+	if string(before) != string(after) {
+		t.Fatalf("no-op uninstall must not rewrite the file")
+	}
+}
