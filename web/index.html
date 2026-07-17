@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:">
+  <link rel="icon" href="data:,">
+  <title>ccmon</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <h1>ccmon</h1>
+    <span id="conn" class="conn conn--off">connecting…</span>
+  </header>
+
+  <main id="app" class="app">
+    <div id="sessions" class="sessions"></div>
+    <p id="empty" class="empty" hidden>No sessions yet. Run <code>ccmon install</code>, then start a Claude Code session.</p>
+  </main>
+
+  <aside id="output" class="output" hidden aria-live="polite">
+    <div class="output__head">
+      <span id="output-title" class="output__title"></span>
+      <button id="output-close" class="output__close" type="button">×</button>
+    </div>
+    <pre id="output-body" class="output__body"></pre>
+  </aside>
+
+  <script src="/app.js"></script>
+</body>
+</html>
