@@ -1,0 +1,270 @@
+package claudecode
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"reflect"
+	"testing"
+	"time"
+
+	"github.com/BahtiyarB/ccmon/internal/event"
+)
+
+func readFixture(t *testing.T, name string) []byte {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("testdata", "hooks", name))
+	if err != nil {
+		t.Fatalf("read fixture %s: %v", name, err)
+	}
+	return data
+}
+
+func jsonEqual(t *testing.T, a, b []byte) bool {
+	t.Helper()
+	var av, bv any
+	if err := json.Unmarshal(a, &av); err != nil {
+		t.Fatalf("unmarshal a: %v", err)
+	}
+	if err := json.Unmarshal(b, &bv); err != nil {
+		t.Fatalf("unmarshal b: %v", err)
+	}
+	return reflect.DeepEqual(av, bv)
+}
+
+func isHex12(s string) bool {
+	if len(s) != 12 {
+		return false
+	}
+	for _, c := range s {
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+			return false
+		}
+	}
+	return true
+}
+
+func TestParseHookInput_Golden(t *testing.T) {
+	now := time.Date(2026, 7, 17, 12, 0, 0, 0, time.UTC)
+	tests := []struct {
+		file string
+		want event.Event
+	}{
+		{
+			file: "session_start.json",
+			want: event.Event{
+				V: 1, TS: now, Harness: Harness,
+				SessionID: "sess-abc123", Project: `D:\AI\Projects\demo`,
+				Kind: event.KindSessionStarted,
+			},
+		},
+		{
+			file: "session_end.json",
+			want: event.Event{
+				V: 1, TS: now, Harness: Harness,
+				SessionID: "sess-abc123", Project: `D:\AI\Projects\demo`,
+				Kind: event.KindSessionEnded,
+			},
+		},
+		{
+			file: "user_prompt_submit.json",
+			want: event.Event{
+				V: 1, TS: now, Harness: Harness,
+				SessionID: "sess-abc123", Project: `D:\AI\Projects\demo`,
+				Kind: event.KindPromptSubmitted,
+			},
+		},
+		{
+			file: "stop.json",
+			want: event.Event{
+				V: 1, TS: now, Harness: Harness,
+				SessionID: "sess-abc123", Project: `D:\AI\Projects\demo`,
+				Kind: event.KindTurnEnded,
+			},
+		},
+		{
+			file: "subagent_start.json",
+			want: event.Event{
+				V: 1, TS: now, Harness: Harness,
+				SessionID: "sess-abc123", Project: `D:\AI\Projects\demo`,
+				Kind: event.KindTaskStarted,
+				Task: &event.TaskRef{
+					ID: "agent-77", Type: event.TaskSubagent,
+					Title:     "deep-research",
+					OutputRef: `D:\AI\Projects\demo\.agent-77.jsonl`,
+				},
+			},
+		},
+		{
+			file: "subagent_stop.json",
+			want: event.Event{
+				V: 1, TS: now, Harness: Harness,
+				SessionID: "sess-abc123", Project: `D:\AI\Projects\demo`,
+				Kind: event.KindTaskEnded,
+				Task: &event.TaskRef{
+					ID: "agent-77", Type: event.TaskSubagent,
+					Title: "deep-research", Status: event.StatusCompleted,
+					OutputRef: `D:\AI\Projects\demo\.agent-77.jsonl`,
+				},
+			},
+		},
+		{
+			file: "task_created.json",
+			want: event.Event{
+				V: 1, TS: now, Harness: Harness,
+				SessionID: "sess-abc123", Project: `D:\AI\Projects\demo`,
+				Kind: event.KindTaskStarted,
+				Task: &event.TaskRef{
+					ID: "wf-5", Type: event.TaskWorkflow, Title: "Nightly build",
+				},
+			},
+		},
+		{
+			file: "task_completed.json",
+			want: event.Event{
+				V: 1, TS: now, Harness: Harness,
+				SessionID: "sess-abc123", Project: `D:\AI\Projects\demo`,
+				Kind: event.KindTaskEnded,
+				Task: &event.TaskRef{
+					ID: "wf-5", Type: event.TaskWorkflow, Title: "Nightly build",
+					Status: event.StatusCompleted,
+				},
+			},
+		},
+		{
+			file: "notification.json",
+			want: event.Event{
+				V: 1, TS: now, Harness: Harness,
+				SessionID: "sess-abc123", Project: `D:\AI\Projects\demo`,
+				Kind: event.KindNotification,
+			},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.file, func(t *testing.T) {
+			stdin := readFixture(t, tc.file)
+			got, ok := ParseHookInput(stdin, now)
+			if !ok {
+				t.Fatalf("ParseHookInput(%s) ok=false, want true", tc.file)
+			}
+			if got.V != tc.want.V {
+				t.Errorf("V = %d, want %d", got.V, tc.want.V)
+			}
+			if !got.TS.Equal(tc.want.TS) {
+				t.Errorf("TS = %s, want %s", got.TS, tc.want.TS)
+			}
+			if got.Harness != tc.want.Harness {
+				t.Errorf("Harness = %q, want %q", got.Harness, tc.want.Harness)
+			}
+			if got.SessionID != tc.want.SessionID {
+				t.Errorf("SessionID = %q, want %q", got.SessionID, tc.want.SessionID)
+			}
+			if got.Project != tc.want.Project {
+				t.Errorf("Project = %q, want %q", got.Project, tc.want.Project)
+			}
+			if got.Kind != tc.want.Kind {
+				t.Errorf("Kind = %q, want %q", got.Kind, tc.want.Kind)
+			}
+			if !reflect.DeepEqual(got.Task, tc.want.Task) {
+				t.Errorf("Task = %+v, want %+v", got.Task, tc.want.Task)
+			}
+			if !jsonEqual(t, got.Raw, stdin) {
+				t.Errorf("Raw = %s, want json-equal to fixture", got.Raw)
+			}
+		})
+	}
+}
+
+func TestParseHookInput_Rejected(t *testing.T) {
+	now := time.Date(2026, 7, 17, 12, 0, 0, 0, time.UTC)
+	cases := []struct {
+		name  string
+		stdin []byte
+	}{
+		{"stop_from_subagent", readFixture(t, "stop_subagent.json")},
+		{"non_bash_tool", readFixture(t, "pre_tool_use_read.json")},
+		{"empty", []byte{}},
+		{"malformed", []byte("{not json")},
+		{"unknown_event", []byte(`{"session_id":"x","cwd":"c","hook_event_name":"Frobnicate"}`)},
+		{"missing_session_id", []byte(`{"cwd":"c","hook_event_name":"SessionStart"}`)},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := ParseHookInput(tc.stdin, now)
+			if ok {
+				t.Fatalf("ParseHookInput ok=true, want false")
+			}
+			if !reflect.DeepEqual(got, event.Event{}) {
+				t.Errorf("returned non-zero event: %+v", got)
+			}
+		})
+	}
+}
+
+func TestParseHookInput_ShellTasks(t *testing.T) {
+	now := time.Date(2026, 7, 17, 12, 0, 0, 0, time.UTC)
+
+	pre, ok := ParseHookInput(readFixture(t, "pre_tool_use_bash.json"), now)
+	if !ok {
+		t.Fatal("pre_tool_use_bash ok=false")
+	}
+	post, ok := ParseHookInput(readFixture(t, "post_tool_use_bash.json"), now)
+	if !ok {
+		t.Fatal("post_tool_use_bash ok=false")
+	}
+	fail, ok := ParseHookInput(readFixture(t, "post_tool_use_failure_bash.json"), now)
+	if !ok {
+		t.Fatal("post_tool_use_failure_bash ok=false")
+	}
+
+	if pre.Kind != event.KindTaskStarted {
+		t.Errorf("pre.Kind = %q, want %q", pre.Kind, event.KindTaskStarted)
+	}
+	if post.Kind != event.KindTaskEnded {
+		t.Errorf("post.Kind = %q, want %q", post.Kind, event.KindTaskEnded)
+	}
+	if fail.Kind != event.KindTaskEnded {
+		t.Errorf("fail.Kind = %q, want %q", fail.Kind, event.KindTaskEnded)
+	}
+
+	for _, e := range []event.Event{pre, post, fail} {
+		if e.Task == nil {
+			t.Fatal("shell event has nil Task")
+		}
+		if e.Task.Type != event.TaskShell {
+			t.Errorf("Task.Type = %q, want %q", e.Task.Type, event.TaskShell)
+		}
+		if e.Task.Title != "go test ./..." {
+			t.Errorf("Task.Title = %q, want %q", e.Task.Title, "go test ./...")
+		}
+	}
+
+	if post.Task.Status != event.StatusCompleted {
+		t.Errorf("post status = %q, want completed", post.Task.Status)
+	}
+	if fail.Task.Status != event.StatusFailed {
+		t.Errorf("fail status = %q, want failed", fail.Task.Status)
+	}
+
+	// Pre/Post/Failure of the same tool call must share a deterministic id.
+	if pre.Task.ID != post.Task.ID || pre.Task.ID != fail.Task.ID {
+		t.Errorf("shell task IDs differ: pre=%q post=%q fail=%q",
+			pre.Task.ID, post.Task.ID, fail.Task.ID)
+	}
+	if !isHex12(pre.Task.ID) {
+		t.Errorf("Task.ID = %q, want 12 lowercase hex chars", pre.Task.ID)
+	}
+
+	// run_in_background flag is preserved losslessly in Raw.
+	var rawObj struct {
+		ToolInput struct {
+			RunInBackground bool `json:"run_in_background"`
+		} `json:"tool_input"`
+	}
+	if err := json.Unmarshal(pre.Raw, &rawObj); err != nil {
+		t.Fatalf("unmarshal pre.Raw: %v", err)
+	}
+	if !rawObj.ToolInput.RunInBackground {
+		t.Errorf("run_in_background not preserved in Raw")
+	}
+}
