@@ -433,3 +433,43 @@ func TestReduce_ExactThresholdBoundary(t *testing.T) {
 		}
 	})
 }
+
+func TestReduce_TaskEndedOutputRef(t *testing.T) {
+	t.Run("fill: task_ended sets output_ref when task_started had none", func(t *testing.T) {
+		sid := "s1"
+		started := taskStartEv(at(1*time.Second), sid, "w1", event.TaskWorkflow, "workflow")
+		ended := taskEndEv(at(2*time.Second), sid, "w1", event.StatusCompleted)
+		ended.Task.OutputRef = `C:\wf\dir`
+		evts := []event.Event{
+			ev(at(0), sid, event.KindSessionStarted),
+			started,
+			ended,
+		}
+		s := Reduce(evts, at(2*time.Second)).Sessions[0]
+		if len(s.Tasks) != 1 {
+			t.Fatalf("expected 1 task, got %d", len(s.Tasks))
+		}
+		if s.Tasks[0].OutputRef != `C:\wf\dir` {
+			t.Errorf("OutputRef = %q, want %q", s.Tasks[0].OutputRef, `C:\wf\dir`)
+		}
+	})
+
+	t.Run("no-clobber: empty output_ref on task_ended does not erase existing value", func(t *testing.T) {
+		sid := "s1"
+		started := taskStartEv(at(1*time.Second), sid, "a1", event.TaskSubagent, "agent")
+		started.Task.OutputRef = `C:\agent.jsonl`
+		ended := taskEndEv(at(2*time.Second), sid, "a1", event.StatusCompleted)
+		evts := []event.Event{
+			ev(at(0), sid, event.KindSessionStarted),
+			started,
+			ended,
+		}
+		s := Reduce(evts, at(2*time.Second)).Sessions[0]
+		if len(s.Tasks) != 1 {
+			t.Fatalf("expected 1 task, got %d", len(s.Tasks))
+		}
+		if s.Tasks[0].OutputRef != `C:\agent.jsonl` {
+			t.Errorf("OutputRef = %q, want %q", s.Tasks[0].OutputRef, `C:\agent.jsonl`)
+		}
+	})
+}
