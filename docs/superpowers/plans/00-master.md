@@ -163,7 +163,7 @@ func (g *Engine) Apply(e event.Event)
 func (g *Engine) State(now time.Time) State // davranışı Reduce ile birebir aynı
 ```
 
-Kurallar (S1 senaryolarının kaynağı): `prompt_submitted`→working; `turn_ended`(yalnız ana oturum)→waiting_input; waiting_input>IdleAfter→idle; working+StaleAfter olaysız→stale (açık görevler→stopped); `session_ended`→ended (açık görevler→stopped); aynı ID'ye ikinci `task_started`→running'e döner; bilinmeyen Kind yok sayılır; başlık: ilk `prompt_submitted.raw.prompt`ten ≤60 karakter (yoksa boş, transcript zenginleştirir); `session_started` mevcut oturuma gelirse durum sıfırlanmaz yalnız LastActivity güncellenir.
+Kurallar (S1 senaryolarının kaynağı): `prompt_submitted`→working; `turn_ended`(yalnız ana oturum)→waiting_input; idle = durum waiting_input İKEN son olaydan (LastActivity) bu yana geçen süre kesin > IdleAfter — işlenen HER olay (notification dahil) LastActivity'yi ilerletir, yani waiting_input sırasında gelen bir notification idle başlangıcını erteler (kanonik semantik; tek kilitli zaman alanı LastActivity olduğundan); working+StaleAfter olaysız→stale (açık görevler→stopped); `session_ended`→ended (açık görevler→stopped); aynı ID'ye ikinci `task_started`→running'e döner; bilinmeyen Kind yok sayılır; başlık: ilk `prompt_submitted.raw.prompt`ten ≤60 karakter (yoksa boş, transcript zenginleştirir); `session_started` mevcut oturuma gelirse durum sıfırlanmaz yalnız LastActivity güncellenir.
 
 ### `internal/source`
 
