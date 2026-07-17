@@ -304,11 +304,20 @@ function renderTaskCard(task, session, finished) {
     chip.className = "task-card__status st--" + task.status;
     chip.textContent = TASK_STATUS_LABEL[task.status] || task.status;
     metaLine.append(chip);
+    // An early-ended workflow whose engine status stays "stopped" but whose
+    // bound children all finished gets a clarifying suffix — no fake "done".
+    if (task.type === "workflow" && task.status === "stopped" && task.children_done) {
+      const note = document.createElement("span");
+      note.className = "task-card__children-done";
+      note.textContent = "(çocuklar tamam)";
+      metaLine.append(note);
+    }
   }
   card.append(metaLine);
 
   if (task.type === "workflow") {
     if (finished) appendWorkflowMeta(card, task);
+    else appendWorkflowChildren(card, task);
   } else {
     const usage = renderTaskUsageLine(task);
     if (usage) card.append(usage);
@@ -369,6 +378,56 @@ function appendWorkflowMeta(card, task) {
     }
     card.append(list);
   }
+}
+
+// appendWorkflowChildren renders a RUNNING workflow card's bound subagent
+// children as live rows (name · live tokens · live elapsed) — the hook-based
+// stand-in for Desktop's live Phases view. Children come nested in the state
+// (removed from the top-level lists), so nothing renders until at least one is
+// bound.
+function appendWorkflowChildren(card, task) {
+  const children = Array.isArray(task.children) ? task.children : [];
+  if (children.length === 0) return;
+
+  const summary = document.createElement("p");
+  summary.className = "task-card__usage";
+  summary.textContent = children.length + " agents (canlı)";
+  card.append(summary);
+
+  const list = document.createElement("ul");
+  list.className = "wf-agents";
+  for (const child of children) list.append(renderLiveChildRow(child));
+  card.append(list);
+}
+
+// renderLiveChildRow renders one bound child of a running workflow: its title
+// (or agent type), a live token count from the child's own /meta, and a live
+// elapsed timer.
+function renderLiveChildRow(child) {
+  const li = document.createElement("li");
+  li.className = "wf-agent";
+
+  const name = document.createElement("span");
+  name.className = "wf-agent__name";
+  name.textContent = sanitizeTitle(child.title) || TYPE_LABEL[child.type] || child.type;
+  li.append(name);
+
+  const meta = document.createElement("span");
+  meta.className = "wf-agent__meta";
+  const entry = taskMetaFor(child);
+  if (entry.tokens != null) {
+    const tok = document.createElement("span");
+    tok.textContent = fmtTokens(entry.tokens) + " tok";
+    meta.append(tok);
+  }
+  const dur = document.createElement("span");
+  dur.className = "dur";
+  dur.dataset.start = String(parseTS(child.started_at));
+  if (!isZeroTS(child.ended_at)) dur.dataset.end = String(parseTS(child.ended_at));
+  meta.append(dur);
+  li.append(meta);
+
+  return li;
 }
 
 // renderAgentRow renders one workflow agent's "name · tokens · tools · time"

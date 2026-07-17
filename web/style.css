@@ -84,6 +84,7 @@ body { margin: 0; font-family: var(--sans); background: var(--bg); color: var(--
 .task-card__meta-line { margin: 0; display: flex; align-items: center; gap: .6rem; font-size: .78rem; color: var(--muted); }
 .task-card__type { font-family: var(--mono); }
 .task-card__status { text-transform: lowercase; }
+.task-card__children-done { color: var(--ok); font-size: .72rem; }
 .task-card__usage { margin: .3rem 0 0; font-size: .74rem; color: var(--muted); }
 .wf-toggle {
   display: block; margin-top: .35rem; background: none; border: none; color: var(--accent);
@@ -97,7 +98,7 @@ body { margin: 0; font-family: var(--sans); background: var(--bg); color: var(--
 }
 .wf-agent:last-child { border-bottom: none; }
 .wf-agent__name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.wf-agent__meta { flex: none; color: var(--muted); font-family: var(--mono); font-variant-numeric: tabular-nums; }
+.wf-agent__meta { flex: none; display: inline-flex; gap: .5rem; color: var(--muted); font-family: var(--mono); font-variant-numeric: tabular-nums; }
 .wf-agent--more { color: var(--muted); justify-content: flex-start; }
 .task-card__output {
   display: block; margin-top: .4rem; background: none; border: none; color: var(--accent);

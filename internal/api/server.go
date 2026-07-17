@@ -108,7 +108,7 @@ func (s *Server) computeState(now time.Time) engine.State {
 
 func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(s.computeState(s.now()))
+	_ = json.NewEncoder(w).Encode(nestState(s.computeState(s.now())))
 }
 
 func (s *Server) handleTaskOutput(w http.ResponseWriter, r *http.Request) {
@@ -129,14 +129,21 @@ func (s *Server) handleTaskOutput(w http.ResponseWriter, r *http.Request) {
 }
 
 func findTask(st engine.State, id string) (engine.Task, bool) {
+	task, _, ok := findTaskSession(st, id)
+	return task, ok
+}
+
+// findTaskSession is findTask plus the owning session, needed to resolve a
+// workflow's inherited (children-donated) transcript directory.
+func findTaskSession(st engine.State, id string) (engine.Task, engine.Session, bool) {
 	for _, sess := range st.Sessions {
 		for _, task := range sess.Tasks {
 			if task.ID == id {
-				return task, true
+				return task, sess, true
 			}
 		}
 	}
-	return engine.Task{}, false
+	return engine.Task{}, engine.Session{}, false
 }
 
 const defaultTail = 200
@@ -178,7 +185,7 @@ func (s *Server) handleNudge(w http.ResponseWriter, r *http.Request) {
 // recompute derives the current state and broadcasts it only if the session
 // set changed (GeneratedAt is excluded so idle recomputes do not spam clients).
 func (s *Server) recompute() {
-	st := s.computeState(s.now())
+	st := nestState(s.computeState(s.now()))
 	full, err := json.Marshal(st)
 	if err != nil {
 		return

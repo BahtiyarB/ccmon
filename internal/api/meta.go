@@ -11,6 +11,9 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/BahtiyarB/ccmon/internal/event"
+	"github.com/BahtiyarB/ccmon/internal/nest"
 )
 
 // taskMeta is the JSON body for GET /api/tasks/{id}/meta. tokens/tool_uses are
@@ -66,13 +69,21 @@ type transcriptMetaLine struct {
 }
 
 func (s *Server) handleTaskMeta(w http.ResponseWriter, r *http.Request) {
-	task, found := findTask(s.computeState(s.now()), r.PathValue("id"))
+	task, sess, found := findTaskSession(s.computeState(s.now()), r.PathValue("id"))
 	if !found {
 		http.NotFound(w, r)
 		return
 	}
+	ref := task.OutputRef
+	// An early-ended workflow carries no output_ref of its own; its agent
+	// breakdown lives in the wf_<id> directory inherited from its children.
+	if task.Type == event.TaskWorkflow && ref == "" {
+		if eff, ok := nest.Session(sess.Tasks).EffectiveRef[task.ID]; ok {
+			ref = eff
+		}
+	}
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(s.taskMeta(task.OutputRef))
+	_ = json.NewEncoder(w).Encode(s.taskMeta(ref))
 }
 
 // taskMeta resolves the meta for outputRef, serving from the in-memory cache
