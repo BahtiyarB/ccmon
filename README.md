@@ -62,13 +62,7 @@ the non-zero exit right after `install`.
 
 ## Screenshots
 
-Web panel:
-
-![screenshot pending — run ccmon serve to see this live](docs/smoke-2026-07-17-panel-web.png)
-
-TUI:
-
-![screenshot pending — run ccmon serve to see this live](docs/smoke-2026-07-17-tui.png)
+Run `ccmon serve` and open the printed URL to see the live panel.
 
 ## Performance
 
