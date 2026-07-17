@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/charmbracelet/lipgloss"
 
@@ -23,22 +24,100 @@ var (
 // (seam S6 is Update only).
 func (m Model) View() string {
 	var body string
-	if m.sessionsHidden {
-		title := "sessions hidden"
-		if sess, ok := m.currentSession(); ok {
-			title = sess.Title
-			if title == "" {
-				title = sess.ID
-			}
-		}
-		header := titleStyle.Render("ccmon — " + title)
-		body = lipgloss.JoinVertical(lipgloss.Left, header, m.renderTasks())
-	} else {
+	if m.mode == viewSessions {
 		body = lipgloss.JoinHorizontal(lipgloss.Top, m.renderSessions(), m.renderTasks())
+	} else {
+		body = m.renderTaskCentric()
 	}
 	preview := m.renderPreview()
 	status := statusStyle.Render(m.statusLine())
 	return lipgloss.JoinVertical(lipgloss.Left, body, preview, status)
+}
+
+// renderTaskCentric renders the v1.1 default view: a single flat column of
+// task cards (title, type, elapsed) for whichever list ("Çalışan"/"Biten")
+// is currently active.
+func (m Model) renderTaskCentric() string {
+	title := "Çalışan"
+	items := runningEntries(m.state)
+	cursor := m.runningCursor
+	if m.list == listFinished {
+		title = "Biten"
+		items = finishedEntries(m.state)
+		cursor = m.finishedCursor
+	}
+
+	lines := []string{titleStyle.Render(fmt.Sprintf("%s (%d)", title, len(items)))}
+	for i, e := range items {
+		line := fmt.Sprintf("%s  %-9s %-8s %s", typeGlyph(e.task.Type), taskTypeLabel(e.task.Type), taskElapsed(e.task), taskEntryTitle(e))
+		if i == cursor {
+			line = selectedStyle.Render(line)
+		}
+		lines = append(lines, line)
+	}
+	if len(items) == 0 {
+		lines = append(lines, dimStyle.Render("(no tasks)"))
+	}
+	return columnStyle.Render(strings.Join(lines, "\n"))
+}
+
+// taskEntryTitle falls back task title -> session title -> task id, matching
+// the web panel's card title rule.
+func taskEntryTitle(e taskEntry) string {
+	if e.task.Title != "" {
+		return e.task.Title
+	}
+	if e.session.Title != "" {
+		return e.session.Title
+	}
+	return e.task.ID
+}
+
+// taskElapsed renders a running task's live elapsed time or a finished task's
+// frozen duration. Calling time.Now() here (rather than in Update) is fine —
+// View is explicitly not part of the tested S6 seam.
+func taskElapsed(t engine.Task) string {
+	switch {
+	case t.Status == engine.TaskRunning:
+		return fmtElapsed(time.Since(t.StartedAt))
+	case !t.EndedAt.IsZero():
+		return fmtElapsed(t.EndedAt.Sub(t.StartedAt))
+	default:
+		return ""
+	}
+}
+
+func fmtElapsed(d time.Duration) string {
+	if d < 0 {
+		d = 0
+	}
+	s := int(d.Seconds())
+	h := s / 3600
+	m := (s % 3600) / 60
+	sec := s % 60
+	if h > 0 {
+		return fmt.Sprintf("%dh%02dm", h, m)
+	}
+	if m > 0 {
+		return fmt.Sprintf("%dm%02ds", m, sec)
+	}
+	return fmt.Sprintf("%ds", sec)
+}
+
+// taskTypeLabel renders the English type tags used by the reference layout
+// (matches web/app.js TYPE_LABEL) — the one place the TUI departs from
+// Turkish, mirroring the web panel's v1.1 spec decision.
+func taskTypeLabel(t event.TaskType) string {
+	switch t {
+	case event.TaskShell:
+		return "Bash"
+	case event.TaskSubagent:
+		return "Subagent"
+	case event.TaskWorkflow:
+		return "Workflow"
+	default:
+		return string(t)
+	}
 }
 
 func (m Model) renderSessions() string {
@@ -94,7 +173,10 @@ func (m Model) statusLine() string {
 	if m.status != "" {
 		return m.status
 	}
-	return "↑↓ navigate · enter focus · s hide sessions · o open output · q quit"
+	if m.mode == viewSessions {
+		return "↑↓ navigate · enter focus · s task view · o open output · q quit"
+	}
+	return "↑↓ navigate · tab biten/çalışan · s oturumlar · o open output · q quit"
 }
 
 func statusGlyph(s engine.SessionStatus) string {

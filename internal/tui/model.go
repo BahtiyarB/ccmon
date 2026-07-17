@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"sort"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -28,21 +29,87 @@ const (
 	focusTasks
 )
 
+// viewMode selects between the v1.1 task-centric default view and the old
+// (v1) two-column session/task browser, toggled by the "s" key.
+type viewMode int
+
+const (
+	viewTaskCentric viewMode = iota
+	viewSessions
+)
+
+// taskList selects which flat list is active while in viewTaskCentric.
+type taskList int
+
+const (
+	listRunning taskList = iota
+	listFinished
+)
+
 // recomputeInterval is how often Run re-derives state so time-derived session
 // transitions (idle/stale) surface without any new spool event.
 const recomputeInterval = 20 * time.Second
 
+// taskEntry pairs a task with its parent session, so a display title can fall
+// back to the session title (and, from there, the task id).
+type taskEntry struct {
+	task    engine.Task
+	session engine.Session
+}
+
+// runningEntries flattens every running task across all sessions, newest
+// StartedAt first — the v1.1 "Çalışan" list ordering.
+func runningEntries(state engine.State) []taskEntry {
+	var out []taskEntry
+	for _, sess := range state.Sessions {
+		for _, t := range sess.Tasks {
+			if t.Status == engine.TaskRunning {
+				out = append(out, taskEntry{task: t, session: sess})
+			}
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		return out[i].task.StartedAt.After(out[j].task.StartedAt)
+	})
+	return out
+}
+
+// finishedEntries flattens every non-running task across all sessions, newest
+// EndedAt first — the v1.1 "Biten" list ordering.
+func finishedEntries(state engine.State) []taskEntry {
+	var out []taskEntry
+	for _, sess := range state.Sessions {
+		for _, t := range sess.Tasks {
+			if t.Status != engine.TaskRunning {
+				out = append(out, taskEntry{task: t, session: sess})
+			}
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		return out[i].task.EndedAt.After(out[j].task.EndedAt)
+	})
+	return out
+}
+
 // Model is the pure bubbletea model for the TUI. Every state transition lives
 // in Update; View performs no mutation. This is seam S6.
 type Model struct {
-	state           engine.State
+	state engine.State
+
+	mode viewMode // default view vs the old (v1) session/task browser
+	list taskList // active list while mode == viewTaskCentric
+
+	runningCursor  int
+	finishedCursor int
+
+	// Old (v1) session/task browser state — reachable via the "s" key.
 	selectedSession int
 	selectedTask    int
-	sessionsHidden  bool
 	focus           focusArea
-	width           int
-	height          int
-	status          string
+
+	width  int
+	height int
+	status string
 }
 
 // NewModel returns an empty model ready to receive StateMsg updates.
@@ -83,9 +150,19 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "down", "j":
 		m.status = ""
 		return m.moveSelection(1), nil
+	case "tab":
+		m.status = ""
+		if m.mode == viewTaskCentric {
+			if m.list == listRunning {
+				m.list = listFinished
+			} else {
+				m.list = listRunning
+			}
+		}
+		return m, nil
 	case "enter":
 		m.status = ""
-		if !m.sessionsHidden {
+		if m.mode == viewSessions {
 			if m.focus == focusSessions {
 				m.focus = focusTasks
 			} else {
@@ -95,11 +172,10 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case "s":
 		m.status = ""
-		m.sessionsHidden = !m.sessionsHidden
-		if m.sessionsHidden {
-			m.focus = focusTasks
+		if m.mode == viewTaskCentric {
+			m.mode = viewSessions
 		} else {
-			m.focus = focusSessions
+			m.mode = viewTaskCentric
 		}
 		return m, nil
 	case "o":
@@ -137,10 +213,13 @@ func openOutput(path string) tea.Cmd {
 	}
 }
 
-// moveSelection moves the cursor within the focused column, clamping to the
-// valid range. Selecting a different session resets the task cursor.
+// moveSelection moves the cursor within the active list/column, clamping to
+// the valid range.
 func (m Model) moveSelection(delta int) Model {
-	if m.focus == focusSessions && !m.sessionsHidden {
+	if m.mode == viewTaskCentric {
+		return m.moveTaskCentricSelection(delta)
+	}
+	if m.focus == focusSessions {
 		n := len(m.state.Sessions)
 		if n == 0 {
 			return m
@@ -157,8 +236,38 @@ func (m Model) moveSelection(delta int) Model {
 	return m
 }
 
-// clampSelection keeps the cursors valid after the session list changes.
+func (m Model) moveTaskCentricSelection(delta int) Model {
+	if m.list == listRunning {
+		items := runningEntries(m.state)
+		if len(items) == 0 {
+			return m
+		}
+		m.runningCursor = clamp(m.runningCursor+delta, 0, len(items)-1)
+		return m
+	}
+	items := finishedEntries(m.state)
+	if len(items) == 0 {
+		return m
+	}
+	m.finishedCursor = clamp(m.finishedCursor+delta, 0, len(items)-1)
+	return m
+}
+
+// clampSelection keeps every cursor (task-centric and old-view) valid after
+// the session list changes. Both sets are clamped unconditionally so a
+// cursor's position survives switching away from and back to its view.
 func (m Model) clampSelection() Model {
+	if running := runningEntries(m.state); len(running) == 0 {
+		m.runningCursor = 0
+	} else {
+		m.runningCursor = clamp(m.runningCursor, 0, len(running)-1)
+	}
+	if finished := finishedEntries(m.state); len(finished) == 0 {
+		m.finishedCursor = 0
+	} else {
+		m.finishedCursor = clamp(m.finishedCursor, 0, len(finished)-1)
+	}
+
 	n := len(m.state.Sessions)
 	if n == 0 {
 		m.selectedSession = 0
@@ -182,7 +291,23 @@ func (m Model) currentSession() (engine.Session, bool) {
 	return m.state.Sessions[m.selectedSession], true
 }
 
+// currentTask returns the task under the cursor of whichever view/list is
+// currently active.
 func (m Model) currentTask() (engine.Task, bool) {
+	if m.mode == viewTaskCentric {
+		var items []taskEntry
+		idx := m.runningCursor
+		if m.list == listRunning {
+			items = runningEntries(m.state)
+		} else {
+			items = finishedEntries(m.state)
+			idx = m.finishedCursor
+		}
+		if idx < 0 || idx >= len(items) {
+			return engine.Task{}, false
+		}
+		return items[idx].task, true
+	}
 	sess, ok := m.currentSession()
 	if !ok || m.selectedTask < 0 || m.selectedTask >= len(sess.Tasks) {
 		return engine.Task{}, false
