@@ -57,38 +57,86 @@ type taskEntry struct {
 	session engine.Session
 }
 
-// runningEntries flattens every running task across all sessions, newest
-// StartedAt first — the v1.1 "Çalışan" list ordering.
-func runningEntries(state engine.State) []taskEntry {
-	var out []taskEntry
+// taskGroup is one session's task entries for the grouped task-centric lists.
+type taskGroup struct {
+	session engine.Session
+	entries []taskEntry
+}
+
+// groupEntries buckets running (running=true) or finished tasks by session for
+// the grouped task-centric view: entries within a group are newest-first
+// (StartedAt desc for running, EndedAt desc for finished) and the groups are
+// ordered by their freshest task. The view draws a header row per group.
+func groupEntries(state engine.State, running bool) []taskGroup {
+	bySession := make(map[string]*taskGroup)
+	var order []string
 	for _, sess := range state.Sessions {
 		for _, t := range sess.Tasks {
-			if t.Status == engine.TaskRunning {
-				out = append(out, taskEntry{task: t, session: sess})
+			if (t.Status == engine.TaskRunning) != running {
+				continue
 			}
+			g := bySession[sess.ID]
+			if g == nil {
+				g = &taskGroup{session: sess}
+				bySession[sess.ID] = g
+				order = append(order, sess.ID)
+			}
+			g.entries = append(g.entries, taskEntry{task: t, session: sess})
 		}
 	}
-	sort.SliceStable(out, func(i, j int) bool {
-		return out[i].task.StartedAt.After(out[j].task.StartedAt)
+	groups := make([]taskGroup, 0, len(order))
+	for _, id := range order {
+		groups = append(groups, *bySession[id])
+	}
+	for i := range groups {
+		es := groups[i].entries
+		sort.SliceStable(es, func(a, b int) bool {
+			if running {
+				return es[a].task.StartedAt.After(es[b].task.StartedAt)
+			}
+			return es[a].task.EndedAt.After(es[b].task.EndedAt)
+		})
+	}
+	sort.SliceStable(groups, func(a, b int) bool {
+		return groupFreshest(groups[a], running).After(groupFreshest(groups[b], running))
 	})
+	return groups
+}
+
+// groupFreshest is a group's newest task timestamp (StartedAt for running,
+// EndedAt for finished) — the key groups are ordered by.
+func groupFreshest(g taskGroup, running bool) time.Time {
+	var mx time.Time
+	for _, e := range g.entries {
+		ts := e.task.EndedAt
+		if running {
+			ts = e.task.StartedAt
+		}
+		if ts.After(mx) {
+			mx = ts
+		}
+	}
+	return mx
+}
+
+func flattenGroups(groups []taskGroup) []taskEntry {
+	var out []taskEntry
+	for _, g := range groups {
+		out = append(out, g.entries...)
+	}
 	return out
 }
 
-// finishedEntries flattens every non-running task across all sessions, newest
-// EndedAt first — the v1.1 "Biten" list ordering.
+// runningEntries flattens every running task in grouped display order — the
+// cursor indexes this slice, so it matches the rows the view draws (headers
+// aside).
+func runningEntries(state engine.State) []taskEntry {
+	return flattenGroups(groupEntries(state, true))
+}
+
+// finishedEntries flattens every non-running task in grouped display order.
 func finishedEntries(state engine.State) []taskEntry {
-	var out []taskEntry
-	for _, sess := range state.Sessions {
-		for _, t := range sess.Tasks {
-			if t.Status != engine.TaskRunning {
-				out = append(out, taskEntry{task: t, session: sess})
-			}
-		}
-	}
-	sort.SliceStable(out, func(i, j int) bool {
-		return out[i].task.EndedAt.After(out[j].task.EndedAt)
-	})
-	return out
+	return flattenGroups(groupEntries(state, false))
 }
 
 // Model is the pure bubbletea model for the TUI. Every state transition lives

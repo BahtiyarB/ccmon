@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"reflect"
 	"testing"
 	"time"
 
@@ -167,6 +168,56 @@ func TestRunningEntriesOrderedNewestStartFirst(t *testing.T) {
 		if entries[i].task.ID != w {
 			t.Fatalf("entries[%d].ID = %q, want %q", i, entries[i].task.ID, w)
 		}
+	}
+}
+
+// multiSessionRunning builds two sessions of running tasks: sA has one task
+// (started +1m), sB has two (started +5m and +3m). sB is the fresher group.
+func multiSessionRunning() engine.State {
+	base := time.Date(2026, 7, 17, 12, 0, 0, 0, time.UTC)
+	sA := engine.Session{ID: "sA", Title: "alpha", Project: "D:/proj/alpha", Tasks: []engine.Task{
+		{ID: "a0", Type: event.TaskShell, Status: engine.TaskRunning, StartedAt: base.Add(1 * time.Minute)},
+	}}
+	sB := engine.Session{ID: "sB", Title: "beta", Project: "D:/proj/beta", Tasks: []engine.Task{
+		{ID: "b0", Type: event.TaskShell, Status: engine.TaskRunning, StartedAt: base.Add(5 * time.Minute)},
+		{ID: "b1", Type: event.TaskShell, Status: engine.TaskRunning, StartedAt: base.Add(3 * time.Minute)},
+	}}
+	return engine.State{Sessions: []engine.Session{sA, sB}}
+}
+
+func TestTaskCentricGroupsBySessionOrderedByFreshest(t *testing.T) {
+	st := multiSessionRunning()
+	groups := groupEntries(st, true)
+	if len(groups) != 2 {
+		t.Fatalf("groups = %d, want 2", len(groups))
+	}
+	// sB is fresher (newest start +5m) so it leads; within it b0 before b1.
+	if groups[0].session.ID != "sB" || groups[1].session.ID != "sA" {
+		t.Fatalf("group order = %s,%s, want sB,sA", groups[0].session.ID, groups[1].session.ID)
+	}
+	var got []string
+	for _, e := range runningEntries(st) {
+		got = append(got, e.task.ID)
+	}
+	want := []string{"b0", "b1", "a0"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("runningEntries = %v, want %v (grouped, freshest group first)", got, want)
+	}
+}
+
+// TestTaskCentricNavigationSpansGroupsSkippingHeaders confirms the cursor
+// indexes only task rows: two downs cross the group boundary (b0 -> b1 -> a0)
+// with no stop on a header row.
+func TestTaskCentricNavigationSpansGroupsSkippingHeaders(t *testing.T) {
+	m := modelWithState(multiSessionRunning())
+	m, _ = press(t, m, "down")
+	m, _ = press(t, m, "down")
+	task, ok := m.currentTask()
+	if !ok {
+		t.Fatal("currentTask ok=false after two downs")
+	}
+	if task.ID != "a0" {
+		t.Fatalf("currentTask = %q, want a0 (cursor spanned the group boundary)", task.ID)
 	}
 }
 

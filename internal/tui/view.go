@@ -35,31 +35,81 @@ func (m Model) View() string {
 	return lipgloss.JoinVertical(lipgloss.Left, body, preview, status)
 }
 
-// renderTaskCentric renders the v1.1 default view: a single flat column of
-// task cards (title, type, elapsed) for whichever list ("Çalışan"/"Biten")
-// is currently active.
+// renderTaskCentric renders the v1.2 default view: task rows grouped under a
+// per-session header ("▾ <title> · <project leaf>") for whichever list
+// ("Çalışan"/"Biten") is active. Header rows are labels — the cursor indexes
+// only task rows, so it visually skips headers.
 func (m Model) renderTaskCentric() string {
 	title := "Çalışan"
-	items := runningEntries(m.state)
+	running := true
 	cursor := m.runningCursor
 	if m.list == listFinished {
 		title = "Biten"
-		items = finishedEntries(m.state)
+		running = false
 		cursor = m.finishedCursor
 	}
 
-	lines := []string{titleStyle.Render(fmt.Sprintf("%s (%d)", title, len(items)))}
-	for i, e := range items {
-		line := fmt.Sprintf("%s  %-9s %-8s %s", typeGlyph(e.task.Type), taskTypeLabel(e.task.Type), taskElapsed(e.task), taskEntryTitle(e))
-		if i == cursor {
-			line = selectedStyle.Render(line)
-		}
-		lines = append(lines, line)
+	groups := groupEntries(m.state, running)
+	total := 0
+	for _, g := range groups {
+		total += len(g.entries)
 	}
-	if len(items) == 0 {
+
+	lines := []string{titleStyle.Render(fmt.Sprintf("%s (%d)", title, total))}
+	flat := 0
+	for _, g := range groups {
+		lines = append(lines, dimStyle.Render(groupHeader(g.session)))
+		for _, e := range g.entries {
+			line := fmt.Sprintf("%s  %-9s %-8s %s", typeGlyph(e.task.Type), taskTypeLabel(e.task.Type), taskElapsed(e.task), taskEntryLine(e))
+			if flat == cursor {
+				line = selectedStyle.Render(line)
+			}
+			lines = append(lines, line)
+			flat++
+		}
+	}
+	if total == 0 {
 		lines = append(lines, dimStyle.Render("(no tasks)"))
 	}
 	return columnStyle.Render(strings.Join(lines, "\n"))
+}
+
+// groupHeader renders a session group's header row: "▾ <sanitized title> ·
+// <project leaf>".
+func groupHeader(s engine.Session) string {
+	title := sanitizeTitle(s.Title)
+	if title == "" {
+		title = s.ID
+	}
+	if leaf := projectLeaf(s.Project); leaf != "" {
+		return "▾ " + title + " · " + leaf
+	}
+	return "▾ " + title
+}
+
+// projectLeaf returns the final path segment of a project path (its folder
+// name), matching the web panel's projectFolder.
+func projectLeaf(project string) string {
+	if project == "" {
+		return ""
+	}
+	trimmed := strings.TrimRight(project, `/\`)
+	if i := strings.LastIndexAny(trimmed, `/\`); i >= 0 {
+		return trimmed[i+1:]
+	}
+	return trimmed
+}
+
+// taskEntryLine is the display text after the type/elapsed columns: the entry
+// title, with a finished workflow's "N agents · X tokens" suffix appended.
+func taskEntryLine(e taskEntry) string {
+	title := taskEntryTitle(e)
+	if e.task.Type == event.TaskWorkflow && e.task.Status != engine.TaskRunning {
+		if s := workflowSuffix(e.task); s != "" {
+			title += " · " + s
+		}
+	}
+	return title
 }
 
 // taskEntryTitle falls back task title -> session title -> task id, matching
@@ -127,6 +177,8 @@ func taskTypeLabel(t event.TaskType) string {
 		return "Subagent"
 	case event.TaskWorkflow:
 		return "Workflow"
+	case event.TaskTodo:
+		return "Görev"
 	default:
 		return string(t)
 	}
@@ -254,6 +306,8 @@ func typeGlyph(t event.TaskType) string {
 		return "@"
 	case event.TaskWorkflow:
 		return "#"
+	case event.TaskTodo:
+		return "*"
 	default:
 		return "?"
 	}
