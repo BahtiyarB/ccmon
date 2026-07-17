@@ -2,9 +2,12 @@ package claudecode_test
 
 import (
 	"encoding/json"
+	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/BahtiyarB/ccmon/internal/source/claudecode"
@@ -223,5 +226,106 @@ func TestHooksUpToDate(t *testing.T) {
 	}
 	if ok2 {
 		t.Fatalf("a file without ccmon hooks must not be up to date")
+	}
+}
+
+func TestDoctorAllGreen(t *testing.T) {
+	dir := t.TempDir()
+
+	claudeDir := filepath.Join(dir, ".claude")
+	if err := os.MkdirAll(claudeDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	settingsPath := filepath.Join(claudeDir, "settings.json")
+	if err := os.WriteFile(settingsPath, []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	binPath := filepath.Join(dir, "ccmon.exe")
+	if err := os.WriteFile(binPath, []byte("binary"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := claudecode.Install(settingsPath, binPath); err != nil {
+		t.Fatalf("install: %v", err)
+	}
+
+	eventsDir := filepath.Join(dir, "events")
+	if err := os.MkdirAll(eventsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	good := `{"v":1,"ts":"2026-07-17T12:00:00Z","harness":"claude-code","session_id":"s1","kind":"turn_ended"}`
+	lines := good + "\n" + "{ broken not json\n"
+	if err := os.WriteFile(filepath.Join(eventsDir, "2026-07-17.jsonl"), []byte(lines), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	port := ln.Addr().(*net.TCPAddr).Port
+	serveFile := filepath.Join(dir, "serve.json")
+	serveJSON := fmt.Sprintf(`{"port":%d,"pid":%d}`, port, os.Getpid())
+	if err := os.WriteFile(serveFile, []byte(serveJSON), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	checks := claudecode.Doctor(claudecode.DoctorInput{
+		BinPath:      binPath,
+		SettingsPath: settingsPath,
+		ClaudeDir:    claudeDir,
+		EventsDir:    eventsDir,
+		ServeFile:    serveFile,
+	})
+
+	byName := map[string]claudecode.Check{}
+	for _, c := range checks {
+		byName[c.Name] = c
+	}
+	for _, name := range []string{"binary", "hooks installed", "spool writable", "claude directory", "serve running", "spool integrity"} {
+		c, ok := byName[name]
+		if !ok {
+			t.Fatalf("missing check %q", name)
+		}
+		if !c.OK {
+			t.Fatalf("check %q expected OK, got failure: %s", name, c.Detail)
+		}
+	}
+	if got := byName["spool integrity"].Detail; !strings.Contains(got, "1") {
+		t.Fatalf("spool integrity should report 1 corrupt line, got %q", got)
+	}
+}
+
+func TestDoctorAllRed(t *testing.T) {
+	dir := t.TempDir()
+
+	// A regular file *at* the events dir path: MkdirAll (spool writable) fails
+	// because a non-directory already exists there, and ReadDir (spool
+	// integrity) fails with a non-IsNotExist error, so both spool checks go red.
+	blocker := filepath.Join(dir, "blocker")
+	if err := os.WriteFile(blocker, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	checks := claudecode.Doctor(claudecode.DoctorInput{
+		BinPath:      filepath.Join(dir, "missing.exe"),
+		SettingsPath: filepath.Join(dir, "settings.json"), // does not exist
+		ClaudeDir:    filepath.Join(dir, "nope"),          // does not exist
+		EventsDir:    blocker,                             // a file, not a dir
+		ServeFile:    filepath.Join(dir, "serve.json"),    // does not exist
+	})
+
+	byName := map[string]claudecode.Check{}
+	for _, c := range checks {
+		byName[c.Name] = c
+	}
+	for _, name := range []string{"binary", "hooks installed", "spool writable", "claude directory", "serve running", "spool integrity"} {
+		c, ok := byName[name]
+		if !ok {
+			t.Fatalf("missing check %q", name)
+		}
+		if c.OK {
+			t.Fatalf("check %q expected failure, got OK", name)
+		}
 	}
 }

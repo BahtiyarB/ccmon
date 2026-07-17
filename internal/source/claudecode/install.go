@@ -4,8 +4,13 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
+	"strconv"
+	"time"
+
+	"github.com/BahtiyarB/ccmon/internal/store"
 )
 
 // InstallResult reports what an Install call did.
@@ -319,4 +324,117 @@ func HooksUpToDate(settingsPath, binPath string) (bool, error) {
 		}
 	}
 	return true, nil
+}
+
+// Check is a single doctor health check result.
+type Check struct {
+	Name   string
+	OK     bool
+	Detail string
+}
+
+// DoctorInput carries every path Doctor needs; all are injected so Doctor is
+// testable without touching the real home directory or the network stack
+// beyond a localhost dial.
+type DoctorInput struct {
+	BinPath      string // path to the ccmon binary to verify
+	SettingsPath string // ~/.claude/settings.json
+	ClaudeDir    string // ~/.claude
+	EventsDir    string // spool events directory
+	ServeFile    string // serve.json path
+}
+
+// Doctor runs every install health check and returns them in Issue 005 Kapsam
+// report order: binary, hooks installed, spool writable, claude directory,
+// serve running, spool integrity. spoolWritableCheck runs before
+// spoolIntegrityCheck so the events dir exists when integrity reads it.
+func Doctor(in DoctorInput) []Check {
+	return []Check{
+		binaryCheck(in.BinPath),
+		hooksCheck(in.SettingsPath, in.BinPath),
+		spoolWritableCheck(in.EventsDir),
+		claudeDirCheck(in.ClaudeDir),
+		serveCheck(in.ServeFile),
+		spoolIntegrityCheck(in.EventsDir),
+	}
+}
+
+func claudeDirCheck(dir string) Check {
+	info, err := os.Stat(dir)
+	if err != nil || !info.IsDir() {
+		return Check{Name: "claude directory", OK: false, Detail: dir + " not found"}
+	}
+	return Check{Name: "claude directory", OK: true, Detail: dir}
+}
+
+func binaryCheck(binPath string) Check {
+	info, err := os.Stat(binPath)
+	if err != nil {
+		return Check{Name: "binary", OK: false, Detail: fmt.Sprintf("%s: %v", binPath, err)}
+	}
+	if info.IsDir() {
+		return Check{Name: "binary", OK: false, Detail: binPath + " is a directory"}
+	}
+	return Check{Name: "binary", OK: true, Detail: binPath}
+}
+
+func hooksCheck(settingsPath, binPath string) Check {
+	ok, err := HooksUpToDate(settingsPath, binPath)
+	if err != nil {
+		return Check{Name: "hooks installed", OK: false, Detail: err.Error()}
+	}
+	if !ok {
+		return Check{Name: "hooks installed", OK: false, Detail: "run: ccmon install"}
+	}
+	return Check{Name: "hooks installed", OK: true, Detail: settingsPath}
+}
+
+func spoolWritableCheck(eventsDir string) Check {
+	if err := os.MkdirAll(eventsDir, 0o755); err != nil {
+		return Check{Name: "spool writable", OK: false, Detail: err.Error()}
+	}
+	probe := filepath.Join(eventsDir, ".ccmon-doctor-probe")
+	if err := os.WriteFile(probe, []byte("x"), 0o644); err != nil {
+		return Check{Name: "spool writable", OK: false, Detail: err.Error()}
+	}
+	_ = os.Remove(probe)
+	return Check{Name: "spool writable", OK: true, Detail: eventsDir}
+}
+
+func spoolIntegrityCheck(eventsDir string) Check {
+	// A blocking file at eventsDir must be reported as broken. store.ReadAll
+	// delegates to os.ReadDir, whose error for "path exists but is not a
+	// directory" is indistinguishable from IsNotExist on Windows (both surface
+	// as ERROR_PATH_NOT_FOUND), so ReadAll silently reports zero events/zero
+	// skipped in that case. Stat first so this check does not depend on that
+	// OS-specific errno collision.
+	if info, err := os.Stat(eventsDir); err == nil && !info.IsDir() {
+		return Check{Name: "spool integrity", OK: false, Detail: eventsDir + " is not a directory"}
+	}
+	_, skipped, err := store.New(eventsDir).ReadAll()
+	if err != nil {
+		return Check{Name: "spool integrity", OK: false, Detail: err.Error()}
+	}
+	return Check{Name: "spool integrity", OK: true, Detail: fmt.Sprintf("%d corrupt line(s) skipped", skipped)}
+}
+
+func serveCheck(serveFile string) Check {
+	data, err := os.ReadFile(serveFile)
+	if err != nil {
+		return Check{Name: "serve running", OK: false, Detail: "no serve.json (serve not running)"}
+	}
+	var info struct {
+		Port int `json:"port"`
+		PID  int `json:"pid"`
+	}
+	if err := json.Unmarshal(data, &info); err != nil || info.Port <= 0 {
+		return Check{Name: "serve running", OK: false, Detail: "invalid serve.json"}
+	}
+	addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(info.Port))
+	conn, err := net.DialTimeout("tcp", addr, 200*time.Millisecond)
+	if err != nil {
+		return Check{Name: "serve running", OK: false, Detail: fmt.Sprintf("serve.json present but port %d not reachable", info.Port)}
+	}
+	_ = conn.Close()
+	return Check{Name: "serve running", OK: true, Detail: fmt.Sprintf("listening on 127.0.0.1:%d", info.Port)}
 }
