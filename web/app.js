@@ -1,6 +1,10 @@
 "use strict";
 
 // ccmon web panel — vanilla JS, SSE-driven. Data comes only from /api/*.
+//
+// v1.1: task-centric layout mirroring Claude Desktop's "Background tasks"
+// pane — Çalışan (running) cards, a collapsed Biten (finished) list, and the
+// old status-grouped session list demoted to a collapsed Oturumlar section.
 
 const GROUPS = [
   { key: "working", label: "Çalışıyor", match: (s) => s.status === "working" || s.status === "stale" },
@@ -10,6 +14,7 @@ const GROUPS = [
 ];
 
 const TASK_ICON = { shell: "$", subagent: "◆", workflow: "⚙" };
+const TYPE_LABEL = { shell: "Bash", subagent: "Subagent", workflow: "Workflow" };
 
 // Display labels only — status keys and CSS classes (st--*, dot--*) are unchanged.
 const TASK_STATUS_LABEL = {
@@ -19,8 +24,12 @@ const TASK_STATUS_LABEL = {
   stopped: "durduruldu",
 };
 
+const CLEARED_AT_KEY = "ccmon.clearedAt";
+
 const el = {
-  sessions: document.getElementById("sessions"),
+  running: document.getElementById("running"),
+  finished: document.getElementById("finished"),
+  sessionsSection: document.getElementById("sessions-section"),
   empty: document.getElementById("empty"),
   conn: document.getElementById("conn"),
   output: document.getElementById("output"),
@@ -29,7 +38,10 @@ const el = {
   outputClose: document.getElementById("output-close"),
 };
 
-const expanded = new Set(); // expanded session ids
+const expanded = new Set(); // expanded session ids (inside the Oturumlar sub-list)
+const taskMetaCache = new Map(); // task id -> { endedAt, tokens, toolUses, status }
+let finishedOpen = false;
+let sessionsOpen = false;
 let openTaskId = null;      // task id whose output is shown
 let lastState = { sessions: [] };
 
@@ -44,6 +56,11 @@ function fmtDur(ms) {
   return sec + "s";
 }
 
+function fmtTokens(n) {
+  if (n >= 1000) return (n / 1000).toFixed(1).replace(/\.0$/, "") + "k";
+  return String(n);
+}
+
 function parseTS(v) {
   const t = Date.parse(v);
   return Number.isNaN(t) ? 0 : t;
@@ -54,10 +71,46 @@ function isZeroTS(v) {
   return !v || v.startsWith("0001-01-01");
 }
 
+function getClearedAt() {
+  const raw = sessionStorage.getItem(CLEARED_AT_KEY);
+  const n = raw ? Number(raw) : 0;
+  return Number.isNaN(n) ? 0 : n;
+}
+
+function setClearedAt(ms) {
+  try {
+    sessionStorage.setItem(CLEARED_AT_KEY, String(ms));
+  } catch (e) { /* storage unavailable (private mode etc.) — clearing is best-effort */ }
+}
+
+// flattenTasks pairs every task with its parent session so cards can fall
+// back to the session title/project.
+function flattenTasks(sessions) {
+  const out = [];
+  for (const s of sessions) {
+    if (!Array.isArray(s.tasks)) continue;
+    for (const t of s.tasks) out.push({ task: t, session: s });
+  }
+  return out;
+}
+
+function projectFolder(project) {
+  if (!project) return "";
+  const norm = project.replace(/[\\/]+$/, "");
+  const parts = norm.split(/[\\/]/);
+  return parts[parts.length - 1] || project;
+}
+
+function taskCardTitle(task, session) {
+  return task.title || session.title || task.id;
+}
+
 function render(state) {
   lastState = state;
   const sessions = Array.isArray(state.sessions) ? state.sessions : [];
-  el.sessions.replaceChildren();
+  el.running.replaceChildren();
+  el.finished.replaceChildren();
+  el.sessionsSection.replaceChildren();
 
   if (sessions.length === 0) {
     el.empty.hidden = false;
@@ -65,25 +118,217 @@ function render(state) {
   }
   el.empty.hidden = true;
 
-  for (const g of GROUPS) {
-    const items = sessions.filter(g.match);
-    if (items.length === 0) continue;
-
-    const group = document.createElement("section");
-    group.className = "group";
-    const head = document.createElement("h2");
-    head.className = "group__head";
-    head.textContent = g.label;
-    const count = document.createElement("span");
-    count.className = "group__count";
-    count.textContent = "(" + items.length + ")";
-    head.append(count);
-    group.append(head);
-
-    for (const s of items) group.append(renderSession(s));
-    el.sessions.append(group);
-  }
+  const pairs = flattenTasks(sessions);
+  renderRunning(pairs.filter((p) => p.task.status === "running"));
+  renderFinished(pairs.filter((p) => p.task.status !== "running"));
+  renderSessionsSection(sessions);
   updateDurations();
+}
+
+function renderRunning(items) {
+  if (items.length === 0) return;
+  items.sort((a, b) => parseTS(b.task.started_at) - parseTS(a.task.started_at));
+
+  const section = document.createElement("section");
+  section.className = "group";
+  const head = document.createElement("h2");
+  head.className = "group__head";
+  head.textContent = "Çalışan";
+  section.append(head);
+
+  for (const { task, session } of items) section.append(renderTaskCard(task, session, false));
+  el.running.append(section);
+}
+
+function renderFinished(items) {
+  if (items.length === 0) return; // nothing has finished yet — nothing to show or clear
+
+  items.sort((a, b) => parseTS(b.task.ended_at) - parseTS(a.task.ended_at));
+  const clearedAt = getClearedAt();
+  const visible = items.filter((p) => parseTS(p.task.ended_at) > clearedAt);
+
+  const section = document.createElement("section");
+  section.className = "group";
+
+  const head = document.createElement("div");
+  head.className = "finished__head";
+
+  const toggle = document.createElement("button");
+  toggle.type = "button";
+  toggle.className = "finished__toggle";
+  toggle.textContent = (finishedOpen ? "▾ " : "▸ ") + "Biten (" + visible.length + ")";
+  toggle.addEventListener("click", () => {
+    finishedOpen = !finishedOpen;
+    render(lastState);
+  });
+  head.append(toggle);
+
+  const clear = document.createElement("button");
+  clear.type = "button";
+  clear.className = "finished__clear";
+  clear.textContent = "Temizle";
+  clear.addEventListener("click", () => {
+    setClearedAt(Date.now());
+    render(lastState);
+  });
+  head.append(clear);
+
+  section.append(head);
+
+  if (finishedOpen) {
+    const list = document.createElement("div");
+    list.className = "finished__list";
+    for (const { task, session } of visible) list.append(renderTaskCard(task, session, true));
+    section.append(list);
+  }
+  el.finished.append(section);
+}
+
+function renderSessionsSection(sessions) {
+  const waitingCount = sessions.filter((s) => s.status === "waiting_input").length;
+
+  const section = document.createElement("section");
+  section.className = "group";
+
+  const toggle = document.createElement("button");
+  toggle.type = "button";
+  toggle.className = "sessions__toggle";
+  let label = (sessionsOpen ? "▾ " : "▸ ") + "Oturumlar (" + sessions.length + ")";
+  if (waitingCount > 0) label += " · " + waitingCount + " girdi bekliyor";
+  toggle.textContent = label;
+  toggle.addEventListener("click", () => {
+    sessionsOpen = !sessionsOpen;
+    render(lastState);
+  });
+  section.append(toggle);
+
+  if (sessionsOpen) {
+    for (const g of GROUPS) {
+      const items = sessions.filter(g.match);
+      if (items.length === 0) continue;
+
+      const group = document.createElement("section");
+      group.className = "group";
+      const head = document.createElement("h2");
+      head.className = "group__head";
+      head.textContent = g.label;
+      const count = document.createElement("span");
+      count.className = "group__count";
+      count.textContent = "(" + items.length + ")";
+      head.append(count);
+      group.append(head);
+
+      for (const s of items) group.append(renderSession(s));
+      section.append(group);
+    }
+  }
+  el.sessionsSection.append(section);
+}
+
+// renderTaskCard builds one task card. Layout follows the v1.1 spec:
+// title / type+elapsed(+status chip when finished) / project (if any) /
+// subagent tokens·tool-uses meta (if derivable) / output link (if any).
+function renderTaskCard(task, session, finished) {
+  const card = document.createElement("div");
+  card.className = "task-card";
+
+  const title = document.createElement("p");
+  title.className = "task-card__title";
+  title.textContent = taskCardTitle(task, session);
+  card.append(title);
+
+  const metaLine = document.createElement("p");
+  metaLine.className = "task-card__meta-line";
+
+  const type = document.createElement("span");
+  type.className = "task-card__type";
+  type.textContent = TYPE_LABEL[task.type] || task.type;
+  metaLine.append(type);
+
+  const dur = document.createElement("span");
+  dur.className = "dur";
+  dur.dataset.start = String(parseTS(task.started_at));
+  if (finished && !isZeroTS(task.ended_at)) dur.dataset.end = String(parseTS(task.ended_at));
+  metaLine.append(dur);
+
+  if (finished) {
+    const chip = document.createElement("span");
+    chip.className = "task-card__status st--" + task.status;
+    chip.textContent = TASK_STATUS_LABEL[task.status] || task.status;
+    metaLine.append(chip);
+  }
+  card.append(metaLine);
+
+  const projectName = projectFolder(session.project);
+  if (projectName) {
+    const project = document.createElement("p");
+    project.className = "task-card__project";
+    project.textContent = projectName;
+    card.append(project);
+  }
+
+  const usage = renderTaskUsageLine(task);
+  if (usage) card.append(usage);
+
+  if (task.output_ref) {
+    const link = document.createElement("button");
+    link.type = "button";
+    link.className = "task-card__output";
+    link.textContent = task.type === "subagent" ? "Transcript'i gör" : "Çıktıyı gör";
+    link.addEventListener("click", () => openOutput(task));
+    card.append(link);
+  }
+
+  return card;
+}
+
+// renderTaskUsageLine renders "X tokens · Y tool uses" for subagent tasks
+// once /api/tasks/{id}/meta resolves non-null fields. Returns null (no line)
+// when the task isn't a subagent or the meta hasn't resolved to any data —
+// graceful degradation, never fabricated numbers.
+function renderTaskUsageLine(task) {
+  if (task.type !== "subagent") return null;
+  const entry = taskMetaFor(task);
+  if (entry.tokens == null && entry.toolUses == null) return null;
+
+  const parts = [];
+  if (entry.tokens != null) parts.push(fmtTokens(entry.tokens) + " tokens");
+  if (entry.toolUses != null) parts.push(entry.toolUses + " tool uses");
+
+  const p = document.createElement("p");
+  p.className = "task-card__usage";
+  p.textContent = parts.join(" · ");
+  return p;
+}
+
+// taskMetaFor returns the cached meta entry for task, kicking off a fetch the
+// first time this task id is seen and again whenever ended_at changes (so a
+// task that finishes after its first render gets a fresh count).
+function taskMetaFor(task) {
+  const endedKey = task.ended_at || "";
+  let entry = taskMetaCache.get(task.id);
+  if (!entry || entry.endedAt !== endedKey) {
+    entry = { endedAt: endedKey, tokens: null, toolUses: null, status: "idle" };
+    taskMetaCache.set(task.id, entry);
+  }
+  if (entry.status === "idle") {
+    entry.status = "loading";
+    fetchTaskMeta(task.id, entry);
+  }
+  return entry;
+}
+
+async function fetchTaskMeta(id, entry) {
+  try {
+    const resp = await fetch("/api/tasks/" + encodeURIComponent(id) + "/meta");
+    if (resp.ok) {
+      const data = await resp.json();
+      entry.tokens = typeof data.tokens === "number" ? data.tokens : null;
+      entry.toolUses = typeof data.tool_uses === "number" ? data.tool_uses : null;
+    }
+  } catch (e) { /* ignore — line simply stays hidden */ }
+  entry.status = "done";
+  render(lastState);
 }
 
 function renderSession(s) {
