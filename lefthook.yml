@@ -1,0 +1,22 @@
+# lefthook.yml — pre-commit quality gate for ccmon.
+#
+# lefthook runs each command through `sh -c`; on Windows it resolves the
+# Git-bundled sh.exe, so POSIX shell syntax such as $(...) is portable here.
+#
+# NOTE: the gofmt check avoids `test -z "$(gofmt -l .)"` (nested double
+# quotes). On this environment (lefthook v1.13.6, Git for Windows 2.55)
+# lefthook's sh.exe -c "<run>" wrapping does not escape embedded double
+# quotes, so that idiom fails with "unexpected EOF while looking for
+# matching `)'" even though the equivalent Go os/exec.Command call runs
+# fine. The quote-free count form below is behaviorally equivalent and
+# unaffected by the bug.
+pre-commit:
+  parallel: false
+  commands:
+    vet:
+      run: go vet ./...
+    test:
+      run: go test ./...
+    gofmt:
+      run: test $(gofmt -l . | wc -l) -eq 0
+      fail_text: "gofmt found unformatted files; run: gofmt -w ."
