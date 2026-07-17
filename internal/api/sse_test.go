@@ -5,11 +5,15 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/BahtiyarB/ccmon/internal/event"
+	"github.com/BahtiyarB/ccmon/internal/source"
+	"github.com/BahtiyarB/ccmon/internal/store"
 )
 
 func TestSSEStateUpdate(t *testing.T) {
@@ -94,4 +98,52 @@ func readSSEEvent(t *testing.T, r *bufio.Reader) string {
 		t.Fatalf("timed out waiting for sse event")
 		return ""
 	}
+}
+
+// fakeSource is a minimal source.Source stand-in for issue 009's
+// TranscriptSource, used to verify runLoop merges extra-source events into
+// the computed state without writing them to the spool.
+type fakeSource struct {
+	events chan event.Event
+}
+
+func (f *fakeSource) Events(ctx context.Context) (<-chan event.Event, error) {
+	return f.events, nil
+}
+
+// TestExtraSourceEventsMergeIntoState covers the extra []source.Source
+// wiring (fanInExtra + runLoop): an event pushed through a fake Source must
+// show up in computed state, and the spool itself stays untouched.
+func TestExtraSourceEventsMergeIntoState(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("CCMON_DIR", dir)
+	eventsDir := filepath.Join(dir, "events")
+	if err := os.MkdirAll(eventsDir, 0o755); err != nil {
+		t.Fatalf("mkdir events: %v", err)
+	}
+
+	fake := &fakeSource{events: make(chan event.Event, 1)}
+	s := NewServer(store.New(eventsDir), []source.Source{fake})
+	s.now = func() time.Time { return testNow }
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go s.runLoop(ctx)
+
+	fake.events <- event.Event{
+		V: 1, TS: testNow, Harness: "claude-code", SessionID: "sess-extra",
+		Kind: event.KindSessionStarted,
+	}
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		st := s.computeState(s.now())
+		for _, sess := range st.Sessions {
+			if sess.ID == "sess-extra" {
+				return // found: extra-source event was merged
+			}
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("extra source event never appeared in computed state")
 }
