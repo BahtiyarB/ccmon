@@ -15,6 +15,7 @@ import (
 	"github.com/BahtiyarB/ccmon/internal/paths"
 	"github.com/BahtiyarB/ccmon/internal/source/claudecode"
 	"github.com/BahtiyarB/ccmon/internal/store"
+	"github.com/BahtiyarB/ccmon/internal/tui"
 )
 
 // version is the ccmon build version. It defaults to "dev" and is overridden at
@@ -234,10 +235,34 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// runTui runs the terminal UI (issue 008).
+// runTui runs the standalone terminal UI (issue 008). It needs no HTTP
+// server: store.Tail + engine feed the model directly, so it works whether
+// or not `ccmon serve` is running. No flags.
 func runTui(args []string, stdout, stderr io.Writer) int {
-	fmt.Fprintln(stderr, "ccmon: tui not implemented")
-	return 1
+	fs := flag.NewFlagSet("tui", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+
+	eventsDir, err := paths.EventsDir()
+	if err != nil {
+		fmt.Fprintln(stderr, "ccmon:", err)
+		return 1
+	}
+	st := store.New(eventsDir)
+	if err := st.Prune(time.Now(), 7*24*time.Hour); err != nil {
+		fmt.Fprintln(stderr, "ccmon: prune spool:", err)
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	if err := tui.Run(ctx, st); err != nil {
+		fmt.Fprintln(stderr, "ccmon:", err)
+		return 1
+	}
+	return 0
 }
 
 const usage = `ccmon — Claude Code session & background-task monitor

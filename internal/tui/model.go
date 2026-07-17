@@ -1,13 +1,18 @@
 package tui
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"runtime"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/BahtiyarB/ccmon/internal/engine"
+	"github.com/BahtiyarB/ccmon/internal/store"
 )
 
 // StateMsg carries a freshly derived engine.State into the model. The runner
@@ -189,4 +194,27 @@ func clamp(v, lo, hi int) int {
 		return hi
 	}
 	return v
+}
+
+// Run starts the TUI, wiring the store tailer and the state engine to the
+// bubbletea program. It blocks until the user quits or ctx is cancelled. Wall
+// clock stays in this outer shell (time.Now); the model and engine never call
+// it themselves.
+func Run(ctx context.Context, st *store.Store) error {
+	tailer, err := st.Tail(ctx)
+	if err != nil {
+		return fmt.Errorf("tail spool: %w", err)
+	}
+	p := tea.NewProgram(NewModel(), tea.WithContext(ctx))
+	go func() {
+		eng := engine.New()
+		for e := range tailer.Events() {
+			eng.Apply(e)
+			p.Send(StateMsg{State: eng.State(time.Now())})
+		}
+	}()
+	if _, err := p.Run(); err != nil && !errors.Is(err, tea.ErrProgramKilled) {
+		return fmt.Errorf("run tui: %w", err)
+	}
+	return nil
 }
