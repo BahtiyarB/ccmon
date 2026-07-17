@@ -1,15 +1,20 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"path/filepath"
+	"syscall"
 	"time"
 
+	"github.com/BahtiyarB/ccmon/internal/api"
 	"github.com/BahtiyarB/ccmon/internal/paths"
 	"github.com/BahtiyarB/ccmon/internal/source/claudecode"
+	"github.com/BahtiyarB/ccmon/internal/store"
 )
 
 // version is the ccmon build version. It defaults to "dev" and is overridden at
@@ -205,8 +210,28 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 
 // runServe runs the local web panel on 127.0.0.1 (issue 006).
 func runServe(args []string, stdout, stderr io.Writer) int {
-	fmt.Fprintln(stderr, "ccmon: serve not implemented")
-	return 1
+	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	port := fs.Int("port", 0, "TCP port to listen on (0 = choose automatically)")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+
+	eventsDir, err := paths.EventsDir()
+	if err != nil {
+		fmt.Fprintln(stderr, "ccmon:", err)
+		return 1
+	}
+	srv := api.NewServer(store.New(eventsDir), nil)
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	if _, err := srv.Run(ctx, *port); err != nil {
+		fmt.Fprintln(stderr, "ccmon:", err)
+		return 1
+	}
+	return 0
 }
 
 // runTui runs the terminal UI (issue 008).
