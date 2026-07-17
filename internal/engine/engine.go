@@ -153,10 +153,20 @@ func (b *builder) snapshot(now time.Time) State {
 }
 
 func (s *sessAcc) effectiveStatus(now time.Time) SessionStatus {
-	if s.base == SessionWaitingInput && now.Sub(s.lastActivity) > IdleAfter {
-		return SessionIdle
+	switch s.base {
+	case SessionWaitingInput:
+		if now.Sub(s.lastActivity) > IdleAfter {
+			return SessionIdle
+		}
+		return SessionWaitingInput
+	case SessionWorking:
+		if now.Sub(s.lastActivity) > StaleAfter {
+			return SessionStale
+		}
+		return SessionWorking
+	default:
+		return s.base
 	}
-	return s.base
 }
 
 func promptText(raw json.RawMessage) string {

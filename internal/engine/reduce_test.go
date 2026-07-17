@@ -144,3 +144,23 @@ func TestReduce_IdleThreshold(t *testing.T) {
 		t.Errorf("at 5:01 Status = %q, want %q", s.Status, SessionIdle)
 	}
 }
+
+func TestReduce_StaleThreshold(t *testing.T) {
+	sid := "s1"
+	evts := []event.Event{
+		ev(at(0), sid, event.KindSessionStarted),
+		promptEv(at(1*time.Second), sid, "build it"),
+	}
+	last := at(1 * time.Second)
+
+	// 9:59 after last event -> still working.
+	now := last.Add(9*time.Minute + 59*time.Second)
+	if s := Reduce(evts, now).Sessions[0]; s.Status != SessionWorking {
+		t.Errorf("at 9:59 Status = %q, want %q", s.Status, SessionWorking)
+	}
+	// 10:01 after last event -> stale.
+	now = last.Add(10*time.Minute + 1*time.Second)
+	if s := Reduce(evts, now).Sessions[0]; s.Status != SessionStale {
+		t.Errorf("at 10:01 Status = %q, want %q", s.Status, SessionStale)
+	}
+}
