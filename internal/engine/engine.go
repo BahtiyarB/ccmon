@@ -319,3 +319,15 @@ func taskStateFromStatus(st event.TaskStatus) TaskState {
 		return TaskCompleted
 	}
 }
+
+// Engine is the incremental wrapper over the shared builder. Its State is
+// byte-for-byte identical to Reduce(appliedEvents, now).
+type Engine struct {
+	b *builder
+}
+
+func New() *Engine { return &Engine{b: newBuilder()} }
+
+func (g *Engine) Apply(e event.Event) { g.b.apply(e) }
+
+func (g *Engine) State(now time.Time) State { return g.b.snapshot(now) }
