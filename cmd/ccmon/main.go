@@ -1,10 +1,15 @@
 package main
 
 import (
+	"flag"
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"time"
+
+	"github.com/BahtiyarB/ccmon/internal/paths"
+	"github.com/BahtiyarB/ccmon/internal/source/claudecode"
 )
 
 // version is the ccmon build version. It defaults to "dev" and is overridden at
@@ -57,22 +62,136 @@ func run(args []string, stdout, stderr io.Writer) int {
 // in the bodies and parse their own flags (--settings/--bin/--port) over the
 // args slice, without changing the dispatch in run.
 
+// defaultSettingsPath returns ~/.claude/settings.json, the default --settings
+// value for install/uninstall/doctor per the master cmd/ccmon contract.
+func defaultSettingsPath() (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("resolve home directory: %w", err)
+	}
+	return filepath.Join(home, ".claude", "settings.json"), nil
+}
+
+// resolveSettings returns flagVal if set, else defaultSettingsPath().
+func resolveSettings(flagVal string) (string, error) {
+	if flagVal != "" {
+		return flagVal, nil
+	}
+	return defaultSettingsPath()
+}
+
 // runInstall installs the Claude Code hooks into settings.json (issue 005).
 func runInstall(args []string, stdout, stderr io.Writer) int {
-	fmt.Fprintln(stderr, "ccmon: install not implemented")
-	return 1
+	fs := flag.NewFlagSet("install", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	settings := fs.String("settings", "", "path to Claude Code settings.json (default: ~/.claude/settings.json)")
+	bin := fs.String("bin", "", "absolute path to the ccmon binary (default: this executable)")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	settingsPath, err := resolveSettings(*settings)
+	if err != nil {
+		fmt.Fprintln(stderr, "ccmon:", err)
+		return 1
+	}
+	binPath := *bin
+	if binPath == "" {
+		binPath, err = os.Executable()
+		if err != nil {
+			fmt.Fprintln(stderr, "ccmon:", err)
+			return 1
+		}
+	}
+	res, err := claudecode.Install(settingsPath, binPath)
+	if err != nil {
+		fmt.Fprintln(stderr, "ccmon: install failed:", err)
+		return 1
+	}
+	if res.Changed {
+		fmt.Fprintf(stdout, "hooks installed in %s\n", settingsPath)
+		if res.BackupPath != "" {
+			fmt.Fprintf(stdout, "backup written to %s\n", res.BackupPath)
+		}
+	} else {
+		fmt.Fprintf(stdout, "hooks already up to date in %s\n", settingsPath)
+	}
+	return 0
 }
 
 // runUninstall removes ccmon hooks from settings.json (issue 005).
 func runUninstall(args []string, stdout, stderr io.Writer) int {
-	fmt.Fprintln(stderr, "ccmon: uninstall not implemented")
-	return 1
+	fs := flag.NewFlagSet("uninstall", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	settings := fs.String("settings", "", "path to Claude Code settings.json (default: ~/.claude/settings.json)")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	settingsPath, err := resolveSettings(*settings)
+	if err != nil {
+		fmt.Fprintln(stderr, "ccmon:", err)
+		return 1
+	}
+	res, err := claudecode.Uninstall(settingsPath)
+	if err != nil {
+		fmt.Fprintln(stderr, "ccmon: uninstall failed:", err)
+		return 1
+	}
+	if res.Changed {
+		fmt.Fprintf(stdout, "ccmon hooks removed from %s\n", settingsPath)
+	} else {
+		fmt.Fprintf(stdout, "no ccmon hooks found in %s\n", settingsPath)
+	}
+	return 0
 }
 
 // runDoctor diagnoses installation and spool health (issue 005).
 func runDoctor(args []string, stdout, stderr io.Writer) int {
-	fmt.Fprintln(stderr, "ccmon: doctor not implemented")
-	return 1
+	fs := flag.NewFlagSet("doctor", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	settings := fs.String("settings", "", "path to Claude Code settings.json (default: ~/.claude/settings.json)")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	settingsPath, err := resolveSettings(*settings)
+	if err != nil {
+		fmt.Fprintln(stderr, "ccmon:", err)
+		return 1
+	}
+	binPath, err := os.Executable()
+	if err != nil {
+		fmt.Fprintln(stderr, "ccmon:", err)
+		return 1
+	}
+	eventsDir, err := paths.EventsDir()
+	if err != nil {
+		fmt.Fprintln(stderr, "ccmon:", err)
+		return 1
+	}
+	serveFile, err := paths.ServeFile()
+	if err != nil {
+		fmt.Fprintln(stderr, "ccmon:", err)
+		return 1
+	}
+	checks := claudecode.Doctor(claudecode.DoctorInput{
+		BinPath:      binPath,
+		SettingsPath: settingsPath,
+		ClaudeDir:    filepath.Dir(settingsPath),
+		EventsDir:    eventsDir,
+		ServeFile:    serveFile,
+	})
+	allOK := true
+	for _, c := range checks {
+		mark := "✓" // check mark
+		if !c.OK {
+			mark = "✗" // ballot X
+			allOK = false
+		}
+		fmt.Fprintf(stdout, "%s %s - %s\n", mark, c.Name, c.Detail)
+	}
+	if !allOK {
+		return 1
+	}
+	return 0
 }
 
 // runEmit is implemented in emit.go (issue 003). It must never fail the
