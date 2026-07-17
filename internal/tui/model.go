@@ -28,6 +28,10 @@ const (
 	focusTasks
 )
 
+// recomputeInterval is how often Run re-derives state so time-derived session
+// transitions (idle/stale) surface without any new spool event.
+const recomputeInterval = 20 * time.Second
+
 // Model is the pure bubbletea model for the TUI. Every state transition lives
 // in Update; View performs no mutation. This is seam S6.
 type Model struct {
@@ -208,9 +212,24 @@ func Run(ctx context.Context, st *store.Store) error {
 	p := tea.NewProgram(NewModel(), tea.WithContext(ctx))
 	go func() {
 		eng := engine.New()
-		for e := range tailer.Events() {
-			eng.Apply(e)
-			p.Send(StateMsg{State: eng.State(time.Now())})
+		// Periodic recompute so time-derived transitions (idle >5m, stale >10m)
+		// surface on quiet sessions even when no new spool events arrive. Both
+		// the event and tick paths re-derive through the same eng.State so the
+		// engine is only ever touched from this one goroutine.
+		ticker := time.NewTicker(recomputeInterval)
+		defer ticker.Stop()
+		events := tailer.Events()
+		for {
+			select {
+			case e, ok := <-events:
+				if !ok {
+					return
+				}
+				eng.Apply(e)
+				p.Send(StateMsg{State: eng.State(time.Now())})
+			case <-ticker.C:
+				p.Send(StateMsg{State: eng.State(time.Now())})
+			}
 		}
 	}()
 	if _, err := p.Run(); err != nil && !errors.Is(err, tea.ErrProgramKilled) {

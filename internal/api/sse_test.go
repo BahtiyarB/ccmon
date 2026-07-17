@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/BahtiyarB/ccmon/internal/engine"
 	"github.com/BahtiyarB/ccmon/internal/event"
 	"github.com/BahtiyarB/ccmon/internal/source"
 	"github.com/BahtiyarB/ccmon/internal/store"
@@ -63,6 +64,62 @@ func TestSSEStateUpdate(t *testing.T) {
 	if !strings.Contains(got, "sess-live") {
 		t.Fatalf("update event missing new session: %q", got)
 	}
+}
+
+// TestPeriodicRecomputeSurfacesIdle verifies finding I1: a quiet session whose
+// last event is turn_ended must transition to idle purely from the runLoop
+// ticker, with NO new spool event appended. The injected now sits just inside
+// waiting_input at server start and crosses IdleAfter ~200ms of real time
+// later, so only a periodic recompute can flip it. tick is shortened via the
+// same injection style as s.now/s.alive.
+func TestPeriodicRecomputeSurfacesIdle(t *testing.T) {
+	turnEnded := testNow
+	base := time.Now()
+	s := newTestServer(t,
+		event.Event{V: 1, TS: turnEnded.Add(-time.Second), Harness: "claude-code", SessionID: "sess-quiet", Kind: event.KindSessionStarted},
+		event.Event{V: 1, TS: turnEnded, Harness: "claude-code", SessionID: "sess-quiet", Kind: event.KindTurnEnded},
+	)
+	s.now = func() time.Time {
+		return turnEnded.Add(engine.IdleAfter - 200*time.Millisecond + time.Since(base))
+	}
+	s.tick = 20 * time.Millisecond
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go s.runLoop(ctx)
+
+	ts := httptest.NewServer(s.routes())
+	defer ts.Close()
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, ts.URL+"/api/events", nil)
+	if err != nil {
+		t.Fatalf("new request: %v", err)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("connect sse: %v", err)
+	}
+	defer resp.Body.Close()
+	reader := bufio.NewReader(resp.Body)
+
+	// First event: the session is present and NOT yet idle.
+	first := readSSEEvent(t, reader)
+	if !strings.Contains(first, "sess-quiet") {
+		t.Fatalf("first event missing session: %q", first)
+	}
+	if !strings.Contains(first, `"status":"waiting_input"`) {
+		t.Fatalf("first event should start waiting_input, got: %q", first)
+	}
+
+	// Without appending anything, a later tick-driven recompute must broadcast
+	// the idle transition.
+	for i := 0; i < 30; i++ {
+		ev := readSSEEvent(t, reader)
+		if strings.Contains(ev, `"status":"idle"`) {
+			return // idle surfaced with no new event
+		}
+	}
+	t.Fatal("idle never surfaced via periodic recompute")
 }
 
 // readSSEEvent reads one SSE event (up to a blank line) with a 2s deadline.

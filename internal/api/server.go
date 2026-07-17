@@ -32,6 +32,7 @@ type Server struct {
 	extra   []source.Source
 	now     func() time.Time
 	alive   func(pid int) bool
+	tick    time.Duration // runLoop periodic-recompute cadence
 	hub     *sseHub
 	nudgeCh chan struct{}
 
@@ -47,6 +48,7 @@ func NewServer(st *store.Store, extra []source.Source) *Server {
 		extra:   extra,
 		now:     time.Now,
 		alive:   pidAlive,
+		tick:    20 * time.Second,
 		hub:     newHub(),
 		nudgeCh: make(chan struct{}, 1),
 	}
@@ -198,6 +200,11 @@ func (s *Server) runLoop(ctx context.Context) {
 		return
 	}
 	extraCh := s.fanInExtra(ctx)
+	// Periodic recompute so time-derived transitions (idle >5m, stale >10m)
+	// surface on quiet sessions with no new events. recompute broadcasts only
+	// when the session set changed, so identical ticks cost nothing on the wire.
+	ticker := time.NewTicker(s.tick)
+	defer ticker.Stop()
 	s.recompute()
 	for {
 		select {
@@ -209,6 +216,8 @@ func (s *Server) runLoop(ctx context.Context) {
 			}
 			s.recompute()
 		case <-s.nudgeCh:
+			s.recompute()
+		case <-ticker.C:
 			s.recompute()
 		case e, ok := <-extraCh:
 			if !ok {
