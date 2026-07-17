@@ -193,3 +193,35 @@ func TestUninstallNoOpWhenAbsent(t *testing.T) {
 		t.Fatalf("no-op uninstall must not rewrite the file")
 	}
 }
+
+func TestHooksUpToDate(t *testing.T) {
+	installed := copyToTemp(t, "other-hooks.json")
+	if _, err := claudecode.Install(installed, testBin); err != nil {
+		t.Fatalf("install: %v", err)
+	}
+
+	ok, err := claudecode.HooksUpToDate(installed, testBin)
+	if err != nil {
+		t.Fatalf("HooksUpToDate: %v", err)
+	}
+	if !ok {
+		t.Fatalf("freshly installed hooks should be up to date")
+	}
+
+	stale, err := claudecode.HooksUpToDate(installed, "C:/other/ccmon.exe")
+	if err != nil {
+		t.Fatalf("HooksUpToDate stale: %v", err)
+	}
+	if stale {
+		t.Fatalf("hooks pointing to a different binary must be reported out of date")
+	}
+
+	fresh := copyToTemp(t, "no-hooks.json")
+	ok2, err := claudecode.HooksUpToDate(fresh, testBin)
+	if err != nil {
+		t.Fatalf("HooksUpToDate no-hooks: %v", err)
+	}
+	if ok2 {
+		t.Fatalf("a file without ccmon hooks must not be up to date")
+	}
+}

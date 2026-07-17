@@ -273,3 +273,50 @@ func Uninstall(settingsPath string) (InstallResult, error) {
 	}
 	return InstallResult{Changed: true}, nil
 }
+
+// eventHasCurrentOurs reports whether groups contain a ccmon group with the
+// given matcher whose command equals binPath (i.e. installed and up to date).
+func eventHasCurrentOurs(groups []json.RawMessage, matcher, binPath string) bool {
+	for _, raw := range groups {
+		var g hookGroup
+		if err := json.Unmarshal(raw, &g); err != nil {
+			continue
+		}
+		if g.Matcher != matcher {
+			continue
+		}
+		for _, h := range g.Hooks {
+			if len(h.Args) > 0 && h.Args[0] == "emit" && h.Command == binPath {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// HooksUpToDate reports whether settingsPath already contains a current ccmon
+// hook entry (command == binPath) for every managed event. A missing file
+// reports (false, nil); invalid JSON reports an error.
+func HooksUpToDate(settingsPath, binPath string) (bool, error) {
+	data, err := os.ReadFile(settingsPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return false, nil
+		}
+		return false, fmt.Errorf("read settings: %w", err)
+	}
+	top, err := parseTop(data)
+	if err != nil {
+		return false, err
+	}
+	hooks, err := parseHooks(top)
+	if err != nil {
+		return false, err
+	}
+	for _, spec := range managedEvents() {
+		if !eventHasCurrentOurs(hooks[spec.name], spec.matcher, binPath) {
+			return false, nil
+		}
+	}
+	return true, nil
+}
