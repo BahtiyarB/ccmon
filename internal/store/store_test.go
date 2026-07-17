@@ -2,6 +2,8 @@ package store_test
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -76,5 +78,34 @@ func TestConcurrentAppendNoInterleaving(t *testing.T) {
 	}
 	if len(events) != workers*perWorker {
 		t.Fatalf("len(events) = %d, want %d", len(events), workers*perWorker)
+	}
+}
+
+func TestPruneRemovesOnlyOldFiles(t *testing.T) {
+	dir := t.TempDir()
+	s := store.New(dir)
+	now := time.Date(2026, 7, 17, 0, 0, 0, 0, time.UTC) // midnight => cutoff is 2026-07-10 00:00
+	files := map[string]bool{                           // name -> should still exist after prune
+		"2026-07-17.jsonl": true,
+		"2026-07-11.jsonl": true,
+		"2026-07-10.jsonl": true,  // exactly 7 days old: kept (not strictly older)
+		"2026-07-09.jsonl": false, // 8 days old: removed
+		"2026-07-01.jsonl": false,
+		"not-a-date.jsonl": true, // non-dated name: never touched
+	}
+	for name := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("{}\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.Prune(now, 7*24*time.Hour); err != nil {
+		t.Fatalf("Prune: %v", err)
+	}
+	for name, wantExist := range files {
+		_, statErr := os.Stat(filepath.Join(dir, name))
+		gotExist := statErr == nil
+		if gotExist != wantExist {
+			t.Errorf("%s: exists=%v, want exists=%v", name, gotExist, wantExist)
+		}
 	}
 }

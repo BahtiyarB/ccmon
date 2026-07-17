@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/BahtiyarB/ccmon/internal/event"
 )
@@ -85,4 +86,32 @@ func (s *Store) ReadAll() (events []event.Event, skipped int, err error) {
 		}
 	}
 	return events, skipped, nil
+}
+
+// Prune removes day files whose date is strictly older than now-olderThan.
+// Files whose name is not a YYYY-MM-DD date are left untouched.
+func (s *Store) Prune(now time.Time, olderThan time.Duration) error {
+	entries, err := os.ReadDir(s.Dir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return fmt.Errorf("read events dir: %w", err)
+	}
+	cutoff := now.Add(-olderThan)
+	for _, en := range entries {
+		if en.IsDir() || !strings.HasSuffix(en.Name(), ".jsonl") {
+			continue
+		}
+		day, perr := time.Parse("2006-01-02", strings.TrimSuffix(en.Name(), ".jsonl"))
+		if perr != nil {
+			continue // not a dated spool file; leave it alone
+		}
+		if day.Before(cutoff) {
+			if rerr := os.Remove(filepath.Join(s.Dir, en.Name())); rerr != nil {
+				return fmt.Errorf("remove stale spool file %s: %w", en.Name(), rerr)
+			}
+		}
+	}
+	return nil
 }
