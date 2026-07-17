@@ -1,0 +1,2 @@
+{"type":"user","timestamp":"2026-07-17T12:02:00Z","sessionId":"wf","message":{"role":"user","content":"Write the report"}}
+{"type":"assistant","timestamp":"2026-07-17T12:02:05Z","sessionId":"wf","message":{"role":"assistant","content":[{"type":"text","text":"report body"}],"usage":{"input_tokens":3,"output_tokens":300}}}

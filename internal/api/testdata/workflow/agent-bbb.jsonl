@@ -1,0 +1,2 @@
+{"type":"user","timestamp":"2026-07-17T12:01:00Z","sessionId":"wf","message":{"role":"user","content":"Summarize findings"}}
+{"type":"assistant","timestamp":"2026-07-17T12:01:20Z","sessionId":"wf","message":{"role":"assistant","content":[{"type":"tool_use","id":"tu1","name":"Read","input":{}},{"type":"tool_use","id":"tu2","name":"Grep","input":{}}],"usage":{"input_tokens":8,"output_tokens":200}}}

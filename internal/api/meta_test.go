@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -65,6 +66,11 @@ func TestTaskMetaEndpointCountsUsageAndToolUses(t *testing.T) {
 	}
 	if meta.ToolUses == nil || *meta.ToolUses != 1 {
 		t.Errorf("tool_uses = %v, want 1", meta.ToolUses)
+	}
+	// Subagent regression: a single-file transcript never carries the
+	// directory-only agents/agent_rows fields.
+	if meta.Agents != nil || meta.AgentRows != nil {
+		t.Errorf("subagent meta = %+v, want no agents/agent_rows", meta)
 	}
 }
 
@@ -210,5 +216,117 @@ func TestTaskMetaEndpointCachesUntilMtimeChanges(t *testing.T) {
 	meta3, _ := getMeta(t, ts, "agent-1")
 	if meta3.Tokens == nil || *meta3.Tokens != 999 {
 		t.Fatalf("post-invalidation tokens = %v, want 999", meta3.Tokens)
+	}
+}
+
+// newWorkflowMetaTestServer wires a Server with one workflow task whose
+// output_ref is the directory dir (arrives on task_ended, the workflow bridge).
+func newWorkflowMetaTestServer(t *testing.T, dir string) *Server {
+	t.Helper()
+	base := testNow.Add(-time.Minute)
+	s := newTestServer(t,
+		event.Event{V: 1, TS: base, Harness: "claude-code", SessionID: "sess-1", Kind: event.KindSessionStarted},
+		event.Event{V: 1, TS: base.Add(time.Second), Harness: "claude-code", SessionID: "sess-1",
+			Kind: event.KindTaskStarted,
+			Task: &event.TaskRef{ID: "wf-1", Type: event.TaskWorkflow, Title: "deep-research-tiered"}},
+		event.Event{V: 1, TS: base.Add(2 * time.Second), Harness: "claude-code", SessionID: "sess-1",
+			Kind: event.KindTaskEnded,
+			Task: &event.TaskRef{ID: "wf-1", Type: event.TaskWorkflow, Status: event.StatusCompleted, OutputRef: dir}},
+	)
+	s.now = func() time.Time { return testNow }
+	return s
+}
+
+func TestTaskMetaEndpointWorkflowDirectory(t *testing.T) {
+	dir, err := filepath.Abs(filepath.Join("testdata", "workflow"))
+	if err != nil {
+		t.Fatalf("abs: %v", err)
+	}
+	s := newWorkflowMetaTestServer(t, dir)
+	ts := httptest.NewServer(s.routes())
+	defer ts.Close()
+
+	meta, code := getMeta(t, ts, "wf-1")
+	if code != 200 {
+		t.Fatalf("status = %d, want 200", code)
+	}
+	// agents counts agent-*.jsonl files only (the .meta.json and journal.jsonl
+	// are excluded; the corrupt agent file is skipped).
+	if meta.Agents == nil || *meta.Agents != 3 {
+		t.Fatalf("agents = %v, want 3", meta.Agents)
+	}
+	if meta.Tokens == nil || *meta.Tokens != 650 {
+		t.Errorf("tokens = %v, want 650 (150+200+300)", meta.Tokens)
+	}
+	if meta.ToolUses == nil || *meta.ToolUses != 3 {
+		t.Errorf("tool_uses = %v, want 3 (1+2+0)", meta.ToolUses)
+	}
+	if meta.Truncated {
+		t.Errorf("truncated = true, want false")
+	}
+	want := []agentRow{
+		{Name: "Research the topic thoroughly", Tokens: 150, ToolUses: 1, Seconds: 30},
+		{Name: "Summarize findings", Tokens: 200, ToolUses: 2, Seconds: 20},
+		{Name: "Write the report", Tokens: 300, ToolUses: 0, Seconds: 5},
+	}
+	if len(meta.AgentRows) != len(want) {
+		t.Fatalf("agent_rows = %d, want %d", len(meta.AgentRows), len(want))
+	}
+	for i, w := range want {
+		if meta.AgentRows[i] != w {
+			t.Errorf("agent_rows[%d] = %+v, want %+v", i, meta.AgentRows[i], w)
+		}
+	}
+}
+
+func TestTaskMetaEndpointWorkflowTruncatesAgentRows(t *testing.T) {
+	dir := t.TempDir()
+	total := maxAgentRows + 5
+	for i := 0; i < total; i++ {
+		line := `{"type":"assistant","timestamp":"2026-07-17T12:00:00Z","message":{"role":"assistant","content":[],"usage":{"output_tokens":1}}}` + "\n"
+		if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("agent-%03d.jsonl", i)), []byte(line), 0o644); err != nil {
+			t.Fatalf("write agent %d: %v", i, err)
+		}
+	}
+	s := newWorkflowMetaTestServer(t, dir)
+	ts := httptest.NewServer(s.routes())
+	defer ts.Close()
+
+	meta, code := getMeta(t, ts, "wf-1")
+	if code != 200 {
+		t.Fatalf("status = %d, want 200", code)
+	}
+	if meta.Agents == nil || *meta.Agents != total {
+		t.Fatalf("agents = %v, want %d (all counted)", meta.Agents, total)
+	}
+	if len(meta.AgentRows) != maxAgentRows {
+		t.Errorf("agent_rows = %d, want %d (capped)", len(meta.AgentRows), maxAgentRows)
+	}
+	if !meta.Truncated {
+		t.Errorf("truncated = false, want true")
+	}
+	if meta.Tokens == nil || *meta.Tokens != total {
+		t.Errorf("tokens = %v, want %d (totals span all agents, not just rows)", meta.Tokens, total)
+	}
+}
+
+func TestTaskMetaEndpointWorkflowDirNoAgentsYieldsNulls(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "journal.jsonl"), []byte(`{"x":1}`+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "agent-1.meta.json"), []byte(`{"agentType":"x"}`+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s := newWorkflowMetaTestServer(t, dir)
+	ts := httptest.NewServer(s.routes())
+	defer ts.Close()
+
+	meta, code := getMeta(t, ts, "wf-1")
+	if code != 200 {
+		t.Fatalf("status = %d, want 200", code)
+	}
+	if meta.Agents != nil || meta.Tokens != nil || meta.ToolUses != nil {
+		t.Errorf("meta = %+v, want all nil for a dir with no agent files", meta)
 	}
 }

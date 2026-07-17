@@ -1,0 +1,3 @@
+{"type":"user","timestamp":"2026-07-17T12:00:00Z","sessionId":"wf","message":{"role":"user","content":"Research the topic thoroughly"}}
+{"type":"assistant","timestamp":"2026-07-17T12:00:10Z","sessionId":"wf","message":{"role":"assistant","content":[{"type":"text","text":"working"},{"type":"tool_use","id":"tu1","name":"WebSearch","input":{}}],"usage":{"input_tokens":10,"output_tokens":100}}}
+{"type":"assistant","timestamp":"2026-07-17T12:00:30Z","sessionId":"wf","message":{"role":"assistant","content":[{"type":"text","text":"done"}],"usage":{"input_tokens":5,"output_tokens":50}}}
