@@ -1,0 +1,2 @@
+{"type":"queue-operation","sessionId":"sess-alpha-0001","timestamp":"2026-07-10T08:00:00.000Z","operation":"queued"}
+{"type":"assistant","sessionId":"sess-alpha-0001","cwd":"D:\\AI\\Projects\\Alpha","timestamp":"2026-07-10T08:00:05.000Z","message":{"role":"assistant","model":"claude-fable-5","content":[{"type":"text","text":"Starting"}]},"uuid":"a1","version":"2.1.201"}
