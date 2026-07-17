@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net"
 	"net/http"
 	"os"
@@ -20,6 +19,7 @@ import (
 	"github.com/BahtiyarB/ccmon/internal/paths"
 	"github.com/BahtiyarB/ccmon/internal/source"
 	"github.com/BahtiyarB/ccmon/internal/store"
+	"github.com/BahtiyarB/ccmon/web"
 )
 
 // ServeInfo is the JSON content of ~/.ccmon/serve.json.
@@ -60,7 +60,9 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /api/events", s.handleEvents)
 	mux.HandleFunc("GET /api/tasks/{id}/output", s.handleTaskOutput)
 	mux.HandleFunc("POST /api/nudge", s.handleNudge)
-	mux.HandleFunc("GET /", s.handleRoot)
+	// Embedded web panel (issue 007). Registered last so /api/* patterns,
+	// which are more specific, always win.
+	mux.Handle("GET /", web.Handler())
 	return mux
 }
 
@@ -82,15 +84,6 @@ func (s *Server) computeState(now time.Time) engine.State {
 func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(s.computeState(s.now()))
-}
-
-func (s *Server) handleRoot(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Path != "/" {
-		http.NotFound(w, r)
-		return
-	}
-	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	_, _ = io.WriteString(w, "ccmon serve is running. The web panel is served here (issue 007).\n")
 }
 
 func (s *Server) handleTaskOutput(w http.ResponseWriter, r *http.Request) {
