@@ -128,3 +128,40 @@ func TestStateMsgPreservesInRangeSelection(t *testing.T) {
 		t.Fatalf("selectedSession = %d, want 1 preserved", m.selectedSession)
 	}
 }
+
+func TestTaskNavigationWhenFocused(t *testing.T) {
+	tests := []struct {
+		name string
+		keys []string
+		want int
+	}{
+		{"enter then down", []string{"enter", "down"}, 1},
+		{"down clamps at last task", []string{"enter", "down", "down", "down"}, 2},
+		{"up clamps at first task", []string{"enter", "up"}, 0},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			m := modelWith(2, 3)
+			for _, k := range tc.keys {
+				m, _ = press(t, m, k)
+			}
+			if m.selectedTask != tc.want {
+				t.Fatalf("selectedTask = %d, want %d", m.selectedTask, tc.want)
+			}
+		})
+	}
+}
+
+func TestChangingSessionResetsTaskCursor(t *testing.T) {
+	m := modelWith(2, 3)
+	m, _ = press(t, m, "enter")
+	m, _ = press(t, m, "down")
+	if m.selectedTask != 1 {
+		t.Fatalf("setup: selectedTask = %d, want 1", m.selectedTask)
+	}
+	m, _ = press(t, m, "enter")
+	m, _ = press(t, m, "down")
+	if m.selectedTask != 0 {
+		t.Fatalf("selectedTask = %d, want 0 after session change", m.selectedTask)
+	}
+}

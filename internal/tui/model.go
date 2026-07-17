@@ -68,6 +68,16 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "down", "j":
 		m.status = ""
 		return m.moveSelection(1), nil
+	case "enter":
+		m.status = ""
+		if !m.sessionsHidden {
+			if m.focus == focusSessions {
+				m.focus = focusTasks
+			} else {
+				m.focus = focusSessions
+			}
+		}
+		return m, nil
 	}
 	return m, nil
 }
