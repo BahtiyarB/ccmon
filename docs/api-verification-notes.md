@@ -19,7 +19,7 @@ ops. `agent_id` / `agent_type` (araç olayı bir subagent içinden geliyorsa).
 | `UserPromptSubmit` | `prompt` |
 | `Stop` | `last_assistant_message`, ops. `agent_id` |
 | `SubagentStart`/`SubagentStop` | `agent_id`, `agent_type`, `agent_transcript_path` (+Stop'ta `last_assistant_message`) |
-| `TaskCreated`/`TaskCompleted` | `task_id`, `task_title` |
+| `TaskCreated`/`TaskCompleted` | `task_id`, `task_subject`, `task_description` — DÜZELTME (2026-07-17 canlı yakalama): resmî doküman `task_title` diyordu, GERÇEK yükler `task_subject` taşıyor; parser subject→title fallback'lı okur. Bu olaylar oturum GÖREV LİSTESİ (todo) öğeleridir |
 | `PreToolUse`/`PostToolUse` | `tool_name`, `tool_input` (+Post'ta `tool_response`) |
 | `PostToolUseFailure` | `tool_name`, `tool_input`, `tool_error` |
 | `Notification` | `type` (`agent_needs_input`, `agent_completed`, `permission_prompt`, `idle_prompt`, …), `message` |
