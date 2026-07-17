@@ -8,7 +8,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -260,5 +262,75 @@ func TestRunCleansStaleServeJSON(t *testing.T) {
 	cancel()
 	if err := <-done; err != nil {
 		t.Fatalf("run returned error: %v", err)
+	}
+}
+
+// spawnAndWaitDeadPID launches a trivial short-lived process, waits for it to
+// exit, and returns its (now dead) PID so tests can exercise the real, un-
+// injected pidAlive path against a genuinely gone process.
+func spawnAndWaitDeadPID(t *testing.T) int {
+	t.Helper()
+	var cmd *exec.Cmd
+	if runtime.GOOS == "windows" {
+		cmd = exec.Command("cmd", "/c", "exit", "0")
+	} else {
+		cmd = exec.Command("sh", "-c", "exit 0")
+	}
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("run short-lived process: %v", err)
+	}
+	return cmd.Process.Pid
+}
+
+// TestRunCleansStaleServeJSONRealDeadPID exercises the real pidAlive
+// implementation (no s.alive injection) against a stale serve.json that
+// records a genuinely dead PID. It must clean the file and start normally.
+func TestRunCleansStaleServeJSONRealDeadPID(t *testing.T) {
+	s := newTestServer(t) // real pidAlive; s.alive is NOT overridden
+	s.now = func() time.Time { return testNow }
+	servePath, err := paths.ServeFile()
+	if err != nil {
+		t.Fatalf("serve file: %v", err)
+	}
+
+	deadPID := spawnAndWaitDeadPID(t)
+	if err := writeServeInfo(servePath, ServeInfo{Port: 65001, PID: deadPID}); err != nil {
+		t.Fatalf("seed stale serve.json: %v", err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		_, err := s.Run(ctx, 0)
+		done <- err
+	}()
+
+	info := waitServeInfo(t, servePath, func(i ServeInfo) bool { return i.PID == os.Getpid() })
+	if info.Port == 65001 {
+		t.Errorf("stale serve.json (dead real pid %d) was not replaced", deadPID)
+	}
+
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("run returned error: %v", err)
+	}
+}
+
+// TestRunRefusesRealPIDAlive is the positive-case counterpart: a stale
+// serve.json that names a PID which is genuinely alive (this test process
+// itself) must make Run refuse to start, via the real pidAlive path.
+func TestRunRefusesRealPIDAlive(t *testing.T) {
+	s := newTestServer(t) // real pidAlive; s.alive is NOT overridden
+	s.now = func() time.Time { return testNow }
+	servePath, err := paths.ServeFile()
+	if err != nil {
+		t.Fatalf("serve file: %v", err)
+	}
+	if err := writeServeInfo(servePath, ServeInfo{Port: 65002, PID: os.Getpid()}); err != nil {
+		t.Fatalf("seed live serve.json: %v", err)
+	}
+
+	if _, err := s.Run(context.Background(), 0); err == nil {
+		t.Fatal("run succeeded, want already-running error")
 	}
 }

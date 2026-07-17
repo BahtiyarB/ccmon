@@ -8,10 +8,8 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"runtime"
 	"strconv"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/BahtiyarB/ccmon/internal/engine"
@@ -292,22 +290,6 @@ func removeServeFile(path string) error {
 		time.Sleep(25 * time.Millisecond)
 	}
 	return err
-}
-
-// pidAlive reports whether a process with the given pid currently exists.
-func pidAlive(pid int) bool {
-	if pid <= 0 {
-		return false
-	}
-	p, err := os.FindProcess(pid)
-	if err != nil {
-		return false // Windows: OpenProcess failed -> gone
-	}
-	if runtime.GOOS == "windows" {
-		_ = p.Release()
-		return true
-	}
-	return p.Signal(syscall.Signal(0)) == nil
 }
 
 // Run cleans any stale serve.json, prunes old spool files, binds the loopback
