@@ -105,7 +105,7 @@ function projectFolder(project) {
 // ugly fallback titles; strip tag-like tokens for display only (data untouched).
 function sanitizeTitle(s) {
   if (!s) return "";
-  return s.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
+  return s.replace(/<[^>]*>?/g, " ").replace(/\s+/g, " ").trim();
 }
 
 function taskCardTitle(task, session) {

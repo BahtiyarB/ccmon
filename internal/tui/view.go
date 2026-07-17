@@ -74,7 +74,8 @@ func taskEntryTitle(e taskEntry) string {
 	return e.task.ID
 }
 
-var tagPattern = regexp.MustCompile(`<[^>]*>`)
+// ">?" also catches unclosed fragments left by 60-rune title truncation.
+var tagPattern = regexp.MustCompile(`<[^>]*>?`)
 
 // sanitizeTitle strips tag-like tokens from system-generated prompt titles
 // ("<task-notification>…") for display only; underlying data is untouched.
