@@ -101,6 +101,12 @@ func runInstall(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stderr, "ccmon:", err)
 			return 1
 		}
+	} else {
+		binPath, err = filepath.Abs(binPath)
+		if err != nil {
+			fmt.Fprintln(stderr, "ccmon:", err)
+			return 1
+		}
 	}
 	res, err := claudecode.Install(settingsPath, binPath)
 	if err != nil {
