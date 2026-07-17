@@ -201,6 +201,31 @@ func TestParseHookInput_Rejected(t *testing.T) {
 	}
 }
 
+func TestParseHookInput_TaskTitleSubjectFallback(t *testing.T) {
+	now := time.Date(2026, 7, 17, 12, 0, 0, 0, time.UTC)
+
+	// task_title only (no task_subject): falls back to task_title for
+	// forward/back compat with the documented-but-unobserved field name.
+	titleOnly := []byte(`{"session_id":"sess-1","cwd":"c","hook_event_name":"TaskCreated","task_id":"wf-1","task_title":"Docs-only field"}`)
+	got, ok := ParseHookInput(titleOnly, now)
+	if !ok {
+		t.Fatal("ParseHookInput(titleOnly) ok=false")
+	}
+	if got.Task.Title != "Docs-only field" {
+		t.Errorf("Title = %q, want %q (task_title fallback)", got.Task.Title, "Docs-only field")
+	}
+
+	// Both present: task_subject (the real field) takes precedence.
+	both := []byte(`{"session_id":"sess-1","cwd":"c","hook_event_name":"TaskCompleted","task_id":"wf-1","task_subject":"Real field","task_title":"Docs-only field"}`)
+	got, ok = ParseHookInput(both, now)
+	if !ok {
+		t.Fatal("ParseHookInput(both) ok=false")
+	}
+	if got.Task.Title != "Real field" {
+		t.Errorf("Title = %q, want %q (task_subject precedence)", got.Task.Title, "Real field")
+	}
+}
+
 func TestParseHookInput_ShellTasks(t *testing.T) {
 	now := time.Date(2026, 7, 17, 12, 0, 0, 0, time.UTC)
 

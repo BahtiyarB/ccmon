@@ -1,1 +1,1 @@
-{"session_id":"sess-abc123","cwd":"D:\\AI\\Projects\\demo","hook_event_name":"TaskCreated","task_id":"wf-5","task_title":"Nightly build"}
+{"hook_event_name":"TaskCreated","session_id":"sess-abc123","transcript_path":"D:\\AI\\Projects\\demo\\.session.jsonl","cwd":"D:\\AI\\Projects\\demo","prompt_id":"prompt-9","task_id":"wf-5","task_subject":"Nightly build","task_description":"Run the nightly build pipeline and report results."}

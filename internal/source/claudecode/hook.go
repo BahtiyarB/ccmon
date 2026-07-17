@@ -26,6 +26,7 @@ type hookInput struct {
 	AgentType           string          `json:"agent_type"`
 	AgentTranscriptPath string          `json:"agent_transcript_path"`
 	TaskID              string          `json:"task_id"`
+	TaskSubject         string          `json:"task_subject"`
 	TaskTitle           string          `json:"task_title"`
 	ToolName            string          `json:"tool_name"`
 	ToolInput           json.RawMessage `json:"tool_input"`
@@ -88,14 +89,14 @@ func ParseHookInput(stdin []byte, now time.Time) (event.Event, bool) {
 		base.Task = &event.TaskRef{
 			ID:    in.TaskID,
 			Type:  event.TaskWorkflow,
-			Title: in.TaskTitle,
+			Title: taskTitle(in),
 		}
 	case "TaskCompleted":
 		base.Kind = event.KindTaskEnded
 		base.Task = &event.TaskRef{
 			ID:     in.TaskID,
 			Type:   event.TaskWorkflow,
-			Title:  in.TaskTitle,
+			Title:  taskTitle(in),
 			Status: event.StatusCompleted,
 		}
 	case "PreToolUse":
@@ -154,6 +155,16 @@ func toolTaskID(sessionID, agentID, promptID, toolName string, toolInput json.Ra
 	h.Write([]byte{0})
 	h.Write(canonicalJSON(toolInput))
 	return hex.EncodeToString(h.Sum(nil))[:12]
+}
+
+// taskTitle returns the TaskCreated/TaskCompleted title. Real payloads carry
+// it as task_subject; task_title falls back for forward/back compat with the
+// (unobserved) documented field name.
+func taskTitle(in hookInput) string {
+	if in.TaskSubject != "" {
+		return in.TaskSubject
+	}
+	return in.TaskTitle
 }
 
 // bashTitle extracts the Bash command and truncates it to 60 characters.
