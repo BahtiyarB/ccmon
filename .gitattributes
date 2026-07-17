@@ -1,0 +1,8 @@
+# Go toolchain (gofmt) LF bekler; taze checkout/worktree'lerde autocrlf CRLF'e
+# çevirip pre-commit gofmt kapısını kırıyordu.
+*.go text eol=lf
+go.mod text eol=lf
+go.sum text eol=lf
+# Golden/JSONL fixture'lar bayt-hassas — satır sonu çevrimi yapılmasın.
+*.jsonl -text
+testdata/** -text
