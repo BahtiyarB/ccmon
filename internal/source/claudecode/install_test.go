@@ -42,6 +42,52 @@ func copyToTemp(t *testing.T, srcName string) string {
 	return dst
 }
 
+// rawHookCmd/rawHookGroup/rawSettings decode just enough of a settings file's
+// "hooks" section to inspect individual matcher groups and their commands,
+// independent of claudecode's internal (unexported) hookCmd/hookGroup types.
+type rawHookCmd struct {
+	Command string   `json:"command"`
+	Args    []string `json:"args"`
+}
+
+type rawHookGroup struct {
+	Matcher string       `json:"matcher"`
+	Hooks   []rawHookCmd `json:"hooks"`
+}
+
+type rawSettings struct {
+	Hooks map[string][]rawHookGroup `json:"hooks"`
+}
+
+func readRawSettings(t *testing.T, path string) rawSettings {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read settings: %v", err)
+	}
+	var s rawSettings
+	if err := json.Unmarshal(data, &s); err != nil {
+		t.Fatalf("unmarshal settings: %v", err)
+	}
+	return s
+}
+
+// hasBashHookCommand reports whether any matcher-"Bash" group in groups
+// contains a hook whose command equals want.
+func hasBashHookCommand(groups []rawHookGroup, want string) bool {
+	for _, g := range groups {
+		if g.Matcher != "Bash" {
+			continue
+		}
+		for _, h := range g.Hooks {
+			if h.Command == want {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func TestInstallGolden(t *testing.T) {
 	cases := []struct {
 		name   string
@@ -107,6 +153,66 @@ func TestInstallIdempotentWithBackup(t *testing.T) {
 	afterSecond, _ := os.ReadFile(path)
 	if string(afterFirst) != string(afterSecond) {
 		t.Fatalf("file changed on idempotent re-run")
+	}
+}
+
+// TestInstallBackupPreservesFirstPreInstallContent verifies the ".bak" file
+// always holds the content that existed before the *first* real change, even
+// across a later install that is itself a genuine mutation (a different
+// binPath). The backup must not be overwritten with the post-first-install
+// content.
+func TestInstallBackupPreservesFirstPreInstallContent(t *testing.T) {
+	path := copyToTemp(t, "other-hooks.json")
+	original, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read original: %v", err)
+	}
+
+	resA, err := claudecode.Install(path, "C:/tools/a/ccmon.exe")
+	if err != nil {
+		t.Fatalf("install binPath A: %v", err)
+	}
+	if !resA.Changed {
+		t.Fatalf("install with binPath A should change the file")
+	}
+	if resA.BackupPath == "" {
+		t.Fatalf("install with binPath A should create a backup")
+	}
+	bakAfterA, err := os.ReadFile(resA.BackupPath)
+	if err != nil {
+		t.Fatalf("read backup after A: %v", err)
+	}
+	if string(bakAfterA) != string(original) {
+		t.Fatalf(".bak after first install must equal pre-install content\n got: %s\nwant: %s", bakAfterA, original)
+	}
+
+	// Second install with a DIFFERENT binPath: a genuine mutation.
+	resB, err := claudecode.Install(path, "C:/tools/b/ccmon.exe")
+	if err != nil {
+		t.Fatalf("install binPath B: %v", err)
+	}
+	if !resB.Changed {
+		t.Fatalf("install with a different binPath B should change the file")
+	}
+	if resB.BackupPath != "" {
+		t.Fatalf("install with binPath B must not create a new backup (one already exists)")
+	}
+
+	bakAfterB, err := os.ReadFile(path + ".bak")
+	if err != nil {
+		t.Fatalf("read backup after B: %v", err)
+	}
+	if string(bakAfterB) != string(original) {
+		t.Fatalf(".bak must still equal the FIRST pre-install content after a later real change\n got: %s\nwant: %s", bakAfterB, original)
+	}
+
+	settings := readRawSettings(t, path)
+	preToolUse := settings.Hooks["PreToolUse"]
+	if hasBashHookCommand(preToolUse, "C:/tools/a/ccmon.exe") {
+		t.Fatalf("settings should no longer reference binPath A after installing B")
+	}
+	if !hasBashHookCommand(preToolUse, "C:/tools/b/ccmon.exe") {
+		t.Fatalf("settings should reference binPath B after the second install")
 	}
 }
 
@@ -178,6 +284,37 @@ func TestUninstallPreservesForeignHooks(t *testing.T) {
 	}
 	got, _ := os.ReadFile(path)
 	jsonEqual(t, got, original)
+}
+
+// TestUninstallPreservesForeignHookUnderSameMatcher covers the case where a
+// foreign hook shares ccmon's own matcher ("Bash") on the same event
+// (PreToolUse), rather than living in its own separate matcher group. Install
+// must add ccmon's group alongside the foreign one (coexistence, not a
+// merge/overwrite), and Uninstall must remove only ccmon's group.
+func TestUninstallPreservesForeignHookUnderSameMatcher(t *testing.T) {
+	path := copyToTemp(t, "foreign-bash.json")
+
+	if _, err := claudecode.Install(path, testBin); err != nil {
+		t.Fatalf("install: %v", err)
+	}
+	preToolUse := readRawSettings(t, path).Hooks["PreToolUse"]
+	if !hasBashHookCommand(preToolUse, "C:/tools/myguard.exe") {
+		t.Fatalf("foreign Bash PreToolUse hook missing after install: %+v", preToolUse)
+	}
+	if !hasBashHookCommand(preToolUse, testBin) {
+		t.Fatalf("ccmon Bash PreToolUse hook missing after install: %+v", preToolUse)
+	}
+
+	if _, err := claudecode.Uninstall(path); err != nil {
+		t.Fatalf("uninstall: %v", err)
+	}
+	preToolUse = readRawSettings(t, path).Hooks["PreToolUse"]
+	if !hasBashHookCommand(preToolUse, "C:/tools/myguard.exe") {
+		t.Fatalf("foreign Bash PreToolUse hook missing after uninstall: %+v", preToolUse)
+	}
+	if hasBashHookCommand(preToolUse, testBin) {
+		t.Fatalf("ccmon Bash PreToolUse hook should be gone after uninstall: %+v", preToolUse)
+	}
 }
 
 func TestUninstallNoOpWhenAbsent(t *testing.T) {
@@ -300,8 +437,12 @@ func TestDoctorAllRed(t *testing.T) {
 	dir := t.TempDir()
 
 	// A regular file *at* the events dir path: MkdirAll (spool writable) fails
-	// because a non-directory already exists there, and ReadDir (spool
-	// integrity) fails with a non-IsNotExist error, so both spool checks go red.
+	// because a non-directory already exists there. For spool integrity, a
+	// blocking file is NOT distinguishable from "does not exist" via
+	// os.ReadDir's error on Windows (both surface as ERROR_PATH_NOT_FOUND) —
+	// what actually turns this check red is spoolIntegrityCheck's own
+	// os.Stat pre-check, which detects the file-blocking-dir case directly
+	// before ReadDir ever runs.
 	blocker := filepath.Join(dir, "blocker")
 	if err := os.WriteFile(blocker, []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
