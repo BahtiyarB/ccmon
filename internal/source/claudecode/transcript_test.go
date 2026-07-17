@@ -3,6 +3,7 @@ package claudecode_test
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -158,5 +159,33 @@ func TestTranscriptSource_ToleratesCorruptFiles(t *testing.T) {
 	}
 	if n := src.Skipped(); n != 1 {
 		t.Errorf("Skipped() = %d, want 1 (the corrupt file)", n)
+	}
+}
+
+func TestTranscriptSource_DefaultDirDiscovery(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("USERPROFILE", home) // Windows home (os.UserHomeDir)
+	t.Setenv("HOME", home)        // POSIX home
+
+	dir := filepath.Join(home, ".claude", "projects", "D--Proj-Disco")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	line := `{"type":"user","sessionId":"sess-disco-0005","cwd":"D:\\AI\\Projects\\Disco",` +
+		`"timestamp":"2026-07-13T15:00:00.000Z","message":{"role":"user",` +
+		`"content":"Investigate the memory leak"},"uuid":"u1"}` + "\n"
+	if err := os.WriteFile(filepath.Join(dir, "sess-disco.jsonl"), []byte(line), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	src := &claudecode.TranscriptSource{} // empty ProjectsDir -> default ~/.claude/projects
+	evs := collect(t, src)
+
+	now := time.Date(2026, 7, 13, 15, 30, 0, 0, time.UTC)
+	st := engine.Reduce(evs, now)
+
+	s := findSession(t, st, "sess-disco-0005")
+	if s.Project != `D:\AI\Projects\Disco` {
+		t.Errorf("discovered project = %q, want D:\\AI\\Projects\\Disco", s.Project)
 	}
 }

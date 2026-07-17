@@ -50,10 +50,19 @@ type transcriptMsg struct {
 }
 
 // Events implements source.Source: it scans <ProjectsDir>/*/*.jsonl and emits
-// synthetic events on the returned channel. The channel closes when scanning
-// finishes or ctx is cancelled.
+// synthetic events on the returned channel. When ProjectsDir is empty it
+// defaults to ~/.claude/projects. The channel closes when scanning finishes
+// or ctx is cancelled.
 func (t *TranscriptSource) Events(ctx context.Context) (<-chan event.Event, error) {
-	matches, err := filepath.Glob(filepath.Join(t.ProjectsDir, "*", "*.jsonl"))
+	dir := t.ProjectsDir
+	if dir == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return nil, fmt.Errorf("resolve home dir: %w", err)
+		}
+		dir = filepath.Join(home, ".claude", "projects")
+	}
+	matches, err := filepath.Glob(filepath.Join(dir, "*", "*.jsonl"))
 	if err != nil {
 		return nil, fmt.Errorf("glob transcripts: %w", err)
 	}
