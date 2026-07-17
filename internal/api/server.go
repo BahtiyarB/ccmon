@@ -39,18 +39,22 @@ type Server struct {
 	mu          sync.Mutex
 	extraEvents []event.Event
 	lastKey     []byte
+
+	metaMu    sync.Mutex
+	metaCache map[string]metaCacheEntry // keyed by task OutputRef path
 }
 
 // NewServer builds a server over the given store and optional extra sources.
 func NewServer(st *store.Store, extra []source.Source) *Server {
 	return &Server{
-		store:   st,
-		extra:   extra,
-		now:     time.Now,
-		alive:   pidAlive,
-		tick:    20 * time.Second,
-		hub:     newHub(),
-		nudgeCh: make(chan struct{}, 1),
+		store:     st,
+		extra:     extra,
+		now:       time.Now,
+		alive:     pidAlive,
+		tick:      20 * time.Second,
+		hub:       newHub(),
+		nudgeCh:   make(chan struct{}, 1),
+		metaCache: make(map[string]metaCacheEntry),
 	}
 }
 
@@ -59,6 +63,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /api/state", s.handleState)
 	mux.HandleFunc("GET /api/events", s.handleEvents)
 	mux.HandleFunc("GET /api/tasks/{id}/output", s.handleTaskOutput)
+	mux.HandleFunc("GET /api/tasks/{id}/meta", s.handleTaskMeta)
 	mux.HandleFunc("POST /api/nudge", s.handleNudge)
 	// Embedded web panel (issue 007). Registered last so /api/* patterns,
 	// which are more specific, always win.
