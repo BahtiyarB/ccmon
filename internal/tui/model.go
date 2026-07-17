@@ -1,6 +1,10 @@
 package tui
 
 import (
+	"os"
+	"os/exec"
+	"runtime"
+
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/BahtiyarB/ccmon/internal/engine"
@@ -87,8 +91,39 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.focus = focusSessions
 		}
 		return m, nil
+	case "o":
+		return m.openSelectedOutput()
 	}
 	return m, nil
+}
+
+func (m Model) openSelectedOutput() (tea.Model, tea.Cmd) {
+	task, ok := m.currentTask()
+	if !ok || task.OutputRef == "" {
+		m.status = "no output available for the selected task"
+		return m, nil
+	}
+	m.status = ""
+	return m, openOutput(task.OutputRef)
+}
+
+// openOutput returns a command that opens path in the user's editor. It honours
+// $EDITOR and otherwise defers to the OS default application. The command is
+// fire-and-forget: a failed launch is swallowed so the TUI never crashes.
+func openOutput(path string) tea.Cmd {
+	return func() tea.Msg {
+		var cmd *exec.Cmd
+		switch {
+		case os.Getenv("EDITOR") != "":
+			cmd = exec.Command(os.Getenv("EDITOR"), path)
+		case runtime.GOOS == "windows":
+			cmd = exec.Command("cmd", "/c", "start", "", path)
+		default:
+			cmd = exec.Command("xdg-open", path)
+		}
+		_ = cmd.Start()
+		return nil
+	}
 }
 
 // moveSelection moves the cursor within the focused column, clamping to the

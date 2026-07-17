@@ -197,3 +197,31 @@ func TestToggleSessionsColumn(t *testing.T) {
 		t.Fatalf("focus = %v, want focusSessions after unhide", m.focus)
 	}
 }
+
+func TestOpenOutput(t *testing.T) {
+	withRef := NewModel()
+	withRef.state = engine.State{Sessions: []engine.Session{{
+		ID:    "s0",
+		Tasks: []engine.Task{{ID: "t0", OutputRef: "C:\\out\\t0.output"}},
+	}}}
+	m, cmd := press(t, withRef, "o")
+	if cmd == nil {
+		t.Fatalf("open cmd = nil, want non-nil when output_ref present")
+	}
+	if m.status != "" {
+		t.Fatalf("status = %q, want empty when output_ref present", m.status)
+	}
+
+	noRef := NewModel()
+	noRef.state = engine.State{Sessions: []engine.Session{{
+		ID:    "s0",
+		Tasks: []engine.Task{{ID: "t0"}},
+	}}}
+	m2, cmd2 := press(t, noRef, "o")
+	if cmd2 != nil {
+		t.Fatalf("open cmd = non-nil, want nil when output_ref missing")
+	}
+	if m2.status == "" {
+		t.Fatalf("status empty, want a warning when output_ref missing")
+	}
+}
