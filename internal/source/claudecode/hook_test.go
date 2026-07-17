@@ -226,6 +226,61 @@ func TestParseHookInput_TaskTitleSubjectFallback(t *testing.T) {
 	}
 }
 
+func TestParseHookInput_WorkflowTasks(t *testing.T) {
+	now := time.Date(2026, 7, 17, 12, 0, 0, 0, time.UTC)
+
+	// tool_input.name wins over the script's embedded name.
+	named, ok := ParseHookInput(readFixture(t, "pre_tool_use_workflow_named.json"), now)
+	if !ok {
+		t.Fatal("pre_tool_use_workflow_named ok=false")
+	}
+	if named.Kind != event.KindTaskStarted {
+		t.Errorf("named.Kind = %q, want %q", named.Kind, event.KindTaskStarted)
+	}
+	if named.Task.Type != event.TaskWorkflow {
+		t.Errorf("named.Task.Type = %q, want %q", named.Task.Type, event.TaskWorkflow)
+	}
+	if named.Task.Title != "my-workflow" {
+		t.Errorf("named title = %q, want %q (tool_input.name wins)", named.Task.Title, "my-workflow")
+	}
+
+	// No name field: title comes from the script's `name: '...'` meta line.
+	pre, ok := ParseHookInput(readFixture(t, "pre_tool_use_workflow_script.json"), now)
+	if !ok {
+		t.Fatal("pre_tool_use_workflow_script ok=false")
+	}
+	if pre.Task.Type != event.TaskWorkflow {
+		t.Errorf("pre.Task.Type = %q, want %q", pre.Task.Type, event.TaskWorkflow)
+	}
+	if pre.Task.Title != "deep-research-tiered" {
+		t.Errorf("pre title = %q, want %q (script name regex)", pre.Task.Title, "deep-research-tiered")
+	}
+
+	// PostToolUse(Workflow): completed, transcript dir captured into output_ref.
+	post, ok := ParseHookInput(readFixture(t, "post_tool_use_workflow.json"), now)
+	if !ok {
+		t.Fatal("post_tool_use_workflow ok=false")
+	}
+	if post.Kind != event.KindTaskEnded {
+		t.Errorf("post.Kind = %q, want %q", post.Kind, event.KindTaskEnded)
+	}
+	if post.Task.Status != event.StatusCompleted {
+		t.Errorf("post status = %q, want completed", post.Task.Status)
+	}
+	wantDir := `C:\Users\bahtiyar\.claude\projects\demo\subagents\workflows\wf_9f65917d-ff1`
+	if post.Task.OutputRef != wantDir {
+		t.Errorf("post output_ref = %q, want %q (Transcript dir bridge)", post.Task.OutputRef, wantDir)
+	}
+
+	// Pre and Post of the same Workflow call share a deterministic id.
+	if pre.Task.ID != post.Task.ID {
+		t.Errorf("workflow task IDs differ: pre=%q post=%q", pre.Task.ID, post.Task.ID)
+	}
+	if !isHex12(pre.Task.ID) {
+		t.Errorf("workflow Task.ID = %q, want 12 lowercase hex chars", pre.Task.ID)
+	}
+}
+
 func TestParseHookInput_ShellTasks(t *testing.T) {
 	now := time.Date(2026, 7, 17, 12, 0, 0, 0, time.UTC)
 

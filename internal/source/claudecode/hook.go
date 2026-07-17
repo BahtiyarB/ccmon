@@ -5,6 +5,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"regexp"
+	"strings"
 	"time"
 
 	"github.com/BahtiyarB/ccmon/internal/event"
@@ -30,6 +32,7 @@ type hookInput struct {
 	TaskTitle           string          `json:"task_title"`
 	ToolName            string          `json:"tool_name"`
 	ToolInput           json.RawMessage `json:"tool_input"`
+	ToolResponse        json.RawMessage `json:"tool_response"`
 }
 
 // ParseHookInput converts a Claude Code hook stdin payload into a generic
@@ -100,37 +103,34 @@ func ParseHookInput(stdin []byte, now time.Time) (event.Event, bool) {
 			Status: event.StatusCompleted,
 		}
 	case "PreToolUse":
-		if in.ToolName != "Bash" {
+		task, ok := toolTask(in)
+		if !ok {
 			return event.Event{}, false
 		}
 		base.Kind = event.KindTaskStarted
-		base.Task = &event.TaskRef{
-			ID:    toolTaskID(in.SessionID, in.AgentID, in.PromptID, in.ToolName, in.ToolInput),
-			Type:  event.TaskShell,
-			Title: bashTitle(in.ToolInput),
-		}
+		base.Task = task
 	case "PostToolUse":
-		if in.ToolName != "Bash" {
+		task, ok := toolTask(in)
+		if !ok {
 			return event.Event{}, false
 		}
 		base.Kind = event.KindTaskEnded
-		base.Task = &event.TaskRef{
-			ID:     toolTaskID(in.SessionID, in.AgentID, in.PromptID, in.ToolName, in.ToolInput),
-			Type:   event.TaskShell,
-			Title:  bashTitle(in.ToolInput),
-			Status: event.StatusCompleted,
+		task.Status = event.StatusCompleted
+		if task.Type == event.TaskWorkflow {
+			task.OutputRef = workflowOutputRef(in.ToolResponse)
 		}
+		base.Task = task
 	case "PostToolUseFailure":
-		if in.ToolName != "Bash" {
+		task, ok := toolTask(in)
+		if !ok {
 			return event.Event{}, false
 		}
 		base.Kind = event.KindTaskEnded
-		base.Task = &event.TaskRef{
-			ID:     toolTaskID(in.SessionID, in.AgentID, in.PromptID, in.ToolName, in.ToolInput),
-			Type:   event.TaskShell,
-			Title:  bashTitle(in.ToolInput),
-			Status: event.StatusFailed,
+		task.Status = event.StatusFailed
+		if task.Type == event.TaskWorkflow {
+			task.OutputRef = workflowOutputRef(in.ToolResponse)
 		}
+		base.Task = task
 	case "Notification":
 		base.Kind = event.KindNotification
 	default:
@@ -176,6 +176,75 @@ func bashTitle(toolInput json.RawMessage) string {
 		return ""
 	}
 	return truncateRunes(ti.Command, 60)
+}
+
+// toolTask builds the TaskRef for a Pre/Post tool-use event. Only the tools
+// ccmon tracks (Bash → shell, Workflow → workflow) are recognized; anything
+// else returns ok=false so ParseHookInput rejects the payload. The Pre/Post
+// pair share a deterministic id via toolTaskID (identical tool_input).
+func toolTask(in hookInput) (*event.TaskRef, bool) {
+	switch in.ToolName {
+	case "Bash":
+		return &event.TaskRef{
+			ID:    toolTaskID(in.SessionID, in.AgentID, in.PromptID, in.ToolName, in.ToolInput),
+			Type:  event.TaskShell,
+			Title: bashTitle(in.ToolInput),
+		}, true
+	case "Workflow":
+		return &event.TaskRef{
+			ID:    toolTaskID(in.SessionID, in.AgentID, in.PromptID, in.ToolName, in.ToolInput),
+			Type:  event.TaskWorkflow,
+			Title: workflowTitle(in.ToolInput),
+		}, true
+	default:
+		return nil, false
+	}
+}
+
+// workflowNameRe pulls the workflow name out of the script's YAML meta block
+// (e.g. `name: 'deep-research-tiered'`) when tool_input.name is absent.
+var workflowNameRe = regexp.MustCompile(`name:\s*'([^']+)'`)
+
+// workflowTitle names a Workflow run from tool_input.name, falling back to the
+// name declared inside tool_input.script, then to a literal "workflow".
+func workflowTitle(toolInput json.RawMessage) string {
+	var ti struct {
+		Name   string `json:"name"`
+		Script string `json:"script"`
+	}
+	if err := json.Unmarshal(toolInput, &ti); err == nil {
+		if ti.Name != "" {
+			return truncateRunes(ti.Name, 60)
+		}
+		if m := workflowNameRe.FindStringSubmatch(ti.Script); len(m) >= 2 {
+			return truncateRunes(m[1], 60)
+		}
+	}
+	return "workflow"
+}
+
+// transcriptDirRe captures the workflow transcript directory that
+// PostToolUse(Workflow).tool_response announces on its own line.
+var transcriptDirRe = regexp.MustCompile(`Transcript dir:\s*(.+)`)
+
+// workflowOutputRef extracts the "Transcript dir: <path>" line from a
+// PostToolUse(Workflow) tool_response and returns the path (the workflow's
+// output bridge). tool_response is usually a JSON string; if it is a JSON
+// object the raw bytes are searched as a fallback. Empty when no line matches.
+func workflowOutputRef(toolResponse json.RawMessage) string {
+	if len(toolResponse) == 0 {
+		return ""
+	}
+	text := string(toolResponse)
+	var s string
+	if err := json.Unmarshal(toolResponse, &s); err == nil {
+		text = s
+	}
+	m := transcriptDirRe.FindStringSubmatch(text)
+	if len(m) < 2 {
+		return ""
+	}
+	return strings.TrimSpace(m[1])
 }
 
 // canonicalJSON returns a stable, key-sorted encoding of raw so identical tool

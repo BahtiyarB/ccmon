@@ -72,11 +72,12 @@ func readRawSettings(t *testing.T, path string) rawSettings {
 	return s
 }
 
-// hasBashHookCommand reports whether any matcher-"Bash" group in groups
-// contains a hook whose command equals want.
+// hasBashHookCommand reports whether any Bash-matching group in groups
+// contains a hook whose command equals want. The matcher may be the bare
+// foreign "Bash" or ccmon's own "Bash|Workflow" alternation.
 func hasBashHookCommand(groups []rawHookGroup, want string) bool {
 	for _, g := range groups {
-		if g.Matcher != "Bash" {
+		if !strings.Contains(g.Matcher, "Bash") {
 			continue
 		}
 		for _, h := range g.Hooks {

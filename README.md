@@ -60,6 +60,10 @@ Note: `ccmon doctor` exits non-zero until `ccmon serve` is running — the
 "serve running" line is informational, not an error, so don't be alarmed by
 the non-zero exit right after `install`.
 
+Upgrading? Re-run `ccmon install` after updating the binary. It is idempotent
+and refreshes the hook set in place — new releases can add hooks (e.g. Workflow
+run tracking) that an older install did not register.
+
 ## Screenshots
 
 Run `ccmon serve` and open the printed URL to see the live panel.

@@ -19,12 +19,17 @@ type InstallResult struct {
 	BackupPath string // set to "<settings>.bak" on the first change only
 }
 
-// eventSpec is a managed Claude Code hook event. Bash tool events carry the
-// "Bash" matcher; all other events carry no matcher.
+// eventSpec is a managed Claude Code hook event. Tool-use events carry the
+// "Bash|Workflow" matcher (both tools ccmon tracks); all other events carry
+// no matcher.
 type eventSpec struct {
 	name    string
 	matcher string // "" when the event has no matcher
 }
+
+// toolMatcher matches every tool ccmon tracks: Bash shell commands and
+// Workflow runs. Claude Code treats the matcher as a regex alternation.
+const toolMatcher = "Bash|Workflow"
 
 // managedEvents lists every hook event ccmon installs, in spec §5.1 order.
 func managedEvents() []eventSpec {
@@ -38,9 +43,9 @@ func managedEvents() []eventSpec {
 		{"TaskCreated", ""},
 		{"TaskCompleted", ""},
 		{"Notification", ""},
-		{"PreToolUse", "Bash"},
-		{"PostToolUse", "Bash"},
-		{"PostToolUseFailure", "Bash"},
+		{"PreToolUse", toolMatcher},
+		{"PostToolUse", toolMatcher},
+		{"PostToolUseFailure", toolMatcher},
 	}
 }
 

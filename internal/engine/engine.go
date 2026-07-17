@@ -147,6 +147,11 @@ func (b *builder) apply(e event.Event) {
 			}
 			t.status = taskStateFromStatus(e.Task.Status)
 			t.endedAt = e.TS
+			// The workflow output bridge: PreToolUse(Workflow) carries no
+			// output_ref, so the transcript dir only arrives on task_ended.
+			if e.Task.OutputRef != "" {
+				t.outputRef = e.Task.OutputRef
+			}
 		}
 	}
 }

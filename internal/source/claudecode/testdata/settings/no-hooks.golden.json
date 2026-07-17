@@ -13,8 +13,8 @@
     "TaskCreated":        [ { "hooks": [ { "type": "command", "command": "C:/tools/ccmon.exe", "args": ["emit"], "async": true, "timeout": 5 } ] } ],
     "TaskCompleted":      [ { "hooks": [ { "type": "command", "command": "C:/tools/ccmon.exe", "args": ["emit"], "async": true, "timeout": 5 } ] } ],
     "Notification":       [ { "hooks": [ { "type": "command", "command": "C:/tools/ccmon.exe", "args": ["emit"], "async": true, "timeout": 5 } ] } ],
-    "PreToolUse":         [ { "matcher": "Bash", "hooks": [ { "type": "command", "command": "C:/tools/ccmon.exe", "args": ["emit"], "async": true, "timeout": 5 } ] } ],
-    "PostToolUse":        [ { "matcher": "Bash", "hooks": [ { "type": "command", "command": "C:/tools/ccmon.exe", "args": ["emit"], "async": true, "timeout": 5 } ] } ],
-    "PostToolUseFailure": [ { "matcher": "Bash", "hooks": [ { "type": "command", "command": "C:/tools/ccmon.exe", "args": ["emit"], "async": true, "timeout": 5 } ] } ]
+    "PreToolUse":         [ { "matcher": "Bash|Workflow", "hooks": [ { "type": "command", "command": "C:/tools/ccmon.exe", "args": ["emit"], "async": true, "timeout": 5 } ] } ],
+    "PostToolUse":        [ { "matcher": "Bash|Workflow", "hooks": [ { "type": "command", "command": "C:/tools/ccmon.exe", "args": ["emit"], "async": true, "timeout": 5 } ] } ],
+    "PostToolUseFailure": [ { "matcher": "Bash|Workflow", "hooks": [ { "type": "command", "command": "C:/tools/ccmon.exe", "args": ["emit"], "async": true, "timeout": 5 } ] } ]
   }
 }
