@@ -225,3 +225,26 @@ func TestOpenOutput(t *testing.T) {
 		t.Fatalf("status empty, want a warning when output_ref missing")
 	}
 }
+
+func TestQuit(t *testing.T) {
+	m := modelWith(1, 0)
+	_, cmd := press(t, m, "q")
+	if cmd == nil {
+		t.Fatalf("quit cmd = nil, want tea.Quit")
+	}
+	if _, ok := cmd().(tea.QuitMsg); !ok {
+		t.Fatalf("quit cmd produced %T, want tea.QuitMsg", cmd())
+	}
+}
+
+func TestKeysOnEmptyStateAreSafe(t *testing.T) {
+	m := NewModel()
+	for _, k := range []string{"down", "up", "enter", "s", "o"} {
+		var cmd tea.Cmd
+		m, cmd = press(t, m, k)
+		_ = cmd
+	}
+	if m.selectedSession != 0 || m.selectedTask != 0 {
+		t.Fatalf("cursors = (%d,%d), want (0,0) on empty state", m.selectedSession, m.selectedTask)
+	}
+}
