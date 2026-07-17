@@ -123,3 +123,24 @@ func TestReduce_SessionLifecycle(t *testing.T) {
 		})
 	}
 }
+
+func TestReduce_IdleThreshold(t *testing.T) {
+	sid := "s1"
+	evts := []event.Event{
+		ev(at(0), sid, event.KindSessionStarted),
+		promptEv(at(1*time.Second), sid, "hi"),
+		ev(at(2*time.Second), sid, event.KindTurnEnded),
+	}
+	turnEnd := at(2 * time.Second)
+
+	// 4:59 after turn_ended -> still waiting_input.
+	now := turnEnd.Add(4*time.Minute + 59*time.Second)
+	if s := Reduce(evts, now).Sessions[0]; s.Status != SessionWaitingInput {
+		t.Errorf("at 4:59 Status = %q, want %q", s.Status, SessionWaitingInput)
+	}
+	// 5:01 after turn_ended -> idle.
+	now = turnEnd.Add(5*time.Minute + 1*time.Second)
+	if s := Reduce(evts, now).Sessions[0]; s.Status != SessionIdle {
+		t.Errorf("at 5:01 Status = %q, want %q", s.Status, SessionIdle)
+	}
+}

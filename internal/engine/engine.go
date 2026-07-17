@@ -137,7 +137,7 @@ func (b *builder) snapshot(now time.Time) State {
 			Harness:      s.harness,
 			Project:      s.project,
 			Title:        s.title,
-			Status:       s.base,
+			Status:       s.effectiveStatus(now),
 			LastActivity: s.lastActivity,
 			Tasks:        make([]Task, 0),
 		})
@@ -150,6 +150,13 @@ func (b *builder) snapshot(now time.Time) State {
 		return a.ID < c.ID
 	})
 	return State{Sessions: sessions, GeneratedAt: now}
+}
+
+func (s *sessAcc) effectiveStatus(now time.Time) SessionStatus {
+	if s.base == SessionWaitingInput && now.Sub(s.lastActivity) > IdleAfter {
+		return SessionIdle
+	}
+	return s.base
 }
 
 func promptText(raw json.RawMessage) string {
