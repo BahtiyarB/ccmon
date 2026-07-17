@@ -2,6 +2,7 @@ package engine
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -49,5 +50,76 @@ func TestReduce_Empty(t *testing.T) {
 	got = Reduce([]event.Event{ev(now, "", event.KindPromptSubmitted)}, now)
 	if len(got.Sessions) != 0 {
 		t.Fatalf("empty session_id must not create a session, got %d", len(got.Sessions))
+	}
+}
+
+func TestReduce_SessionLifecycle(t *testing.T) {
+	sid := "s1"
+	cases := []struct {
+		name   string
+		events []event.Event
+		want   SessionStatus
+		title  string
+	}{
+		{
+			name:   "started is working",
+			events: []event.Event{ev(at(0), sid, event.KindSessionStarted)},
+			want:   SessionWorking,
+			title:  "",
+		},
+		{
+			name: "prompt keeps working and sets title",
+			events: []event.Event{
+				ev(at(0), sid, event.KindSessionStarted),
+				promptEv(at(1*time.Second), sid, "Fix the failing test"),
+			},
+			want:  SessionWorking,
+			title: "Fix the failing test",
+		},
+		{
+			name: "turn_ended is waiting_input",
+			events: []event.Event{
+				ev(at(0), sid, event.KindSessionStarted),
+				promptEv(at(1*time.Second), sid, "hello"),
+				ev(at(2*time.Second), sid, event.KindTurnEnded),
+			},
+			want:  SessionWaitingInput,
+			title: "hello",
+		},
+		{
+			name: "session_ended is ended",
+			events: []event.Event{
+				ev(at(0), sid, event.KindSessionStarted),
+				ev(at(1*time.Second), sid, event.KindSessionEnded),
+			},
+			want:  SessionEnded,
+			title: "",
+		},
+		{
+			name:   "title truncated to 60 runes",
+			events: []event.Event{promptEv(at(0), sid, strings.Repeat("a", 80))},
+			want:   SessionWorking,
+			title:  strings.Repeat("a", 60),
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			// now == last event instant, so no idle/stale threshold applies.
+			now := at(2 * time.Second)
+			got := Reduce(tc.events, now)
+			if len(got.Sessions) != 1 {
+				t.Fatalf("expected 1 session, got %d", len(got.Sessions))
+			}
+			s := got.Sessions[0]
+			if s.ID != sid {
+				t.Errorf("ID = %q, want %q", s.ID, sid)
+			}
+			if s.Status != tc.want {
+				t.Errorf("Status = %q, want %q", s.Status, tc.want)
+			}
+			if s.Title != tc.title {
+				t.Errorf("Title = %q, want %q", s.Title, tc.title)
+			}
+		})
 	}
 }

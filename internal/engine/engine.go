@@ -4,6 +4,8 @@
 package engine
 
 import (
+	"encoding/json"
+	"sort"
 	"time"
 
 	"github.com/BahtiyarB/ccmon/internal/event"
@@ -90,9 +92,83 @@ func newBuilder() *builder {
 }
 
 func (b *builder) apply(e event.Event) {
-	// Event handling is grown in later tasks; task 1 accumulates nothing.
+	if e.SessionID == "" {
+		return
+	}
+	s := b.getOrCreate(e)
+	switch e.Kind {
+	case event.KindPromptSubmitted:
+		s.base = SessionWorking
+		if s.title == "" {
+			if p := promptText(e.Raw); p != "" {
+				s.title = truncateRunes(p, 60)
+			}
+		}
+	case event.KindTurnEnded:
+		s.base = SessionWaitingInput
+	case event.KindSessionEnded:
+		s.base = SessionEnded
+	}
+}
+
+func (b *builder) getOrCreate(e event.Event) *sessAcc {
+	s := b.sessions[e.SessionID]
+	if s == nil {
+		s = &sessAcc{
+			id:      e.SessionID,
+			harness: e.Harness,
+			project: e.Project,
+			base:    SessionWorking,
+			tasks:   make(map[string]*taskAcc),
+		}
+		b.sessions[e.SessionID] = s
+	}
+	if e.TS.After(s.lastActivity) {
+		s.lastActivity = e.TS
+	}
+	return s
 }
 
 func (b *builder) snapshot(now time.Time) State {
-	return State{Sessions: make([]Session, 0), GeneratedAt: now}
+	sessions := make([]Session, 0, len(b.sessions))
+	for _, s := range b.sessions {
+		sessions = append(sessions, Session{
+			ID:           s.id,
+			Harness:      s.harness,
+			Project:      s.project,
+			Title:        s.title,
+			Status:       s.base,
+			LastActivity: s.lastActivity,
+			Tasks:        make([]Task, 0),
+		})
+	}
+	sort.SliceStable(sessions, func(i, j int) bool {
+		a, c := sessions[i], sessions[j]
+		if !a.LastActivity.Equal(c.LastActivity) {
+			return a.LastActivity.After(c.LastActivity)
+		}
+		return a.ID < c.ID
+	})
+	return State{Sessions: sessions, GeneratedAt: now}
+}
+
+func promptText(raw json.RawMessage) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	var p struct {
+		Prompt string `json:"prompt"`
+	}
+	if err := json.Unmarshal(raw, &p); err != nil {
+		return ""
+	}
+	return p.Prompt
+}
+
+func truncateRunes(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n])
 }
