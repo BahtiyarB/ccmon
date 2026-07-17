@@ -3,6 +3,7 @@ package tui
 import (
 	"fmt"
 	"os"
+	"regexp"
 	"strings"
 	"time"
 
@@ -64,13 +65,23 @@ func (m Model) renderTaskCentric() string {
 // taskEntryTitle falls back task title -> session title -> task id, matching
 // the web panel's card title rule.
 func taskEntryTitle(e taskEntry) string {
-	if e.task.Title != "" {
-		return e.task.Title
+	if t := sanitizeTitle(e.task.Title); t != "" {
+		return t
 	}
-	if e.session.Title != "" {
-		return e.session.Title
+	if t := sanitizeTitle(e.session.Title); t != "" {
+		return t
 	}
 	return e.task.ID
+}
+
+var tagPattern = regexp.MustCompile(`<[^>]*>`)
+
+// sanitizeTitle strips tag-like tokens from system-generated prompt titles
+// ("<task-notification>…") for display only; underlying data is untouched.
+// Mirrors the web panel's sanitizeTitle.
+func sanitizeTitle(s string) string {
+	s = tagPattern.ReplaceAllString(s, " ")
+	return strings.Join(strings.Fields(s), " ")
 }
 
 // taskElapsed renders a running task's live elapsed time or a finished task's

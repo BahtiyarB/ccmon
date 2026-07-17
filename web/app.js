@@ -101,8 +101,15 @@ function projectFolder(project) {
   return parts[parts.length - 1] || project;
 }
 
+// System-generated prompts ("<task-notification>…", "<command-message>…") make
+// ugly fallback titles; strip tag-like tokens for display only (data untouched).
+function sanitizeTitle(s) {
+  if (!s) return "";
+  return s.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
+}
+
 function taskCardTitle(task, session) {
-  return task.title || session.title || task.id;
+  return sanitizeTitle(task.title) || sanitizeTitle(session.title) || task.id;
 }
 
 function render(state) {
@@ -345,7 +352,7 @@ function renderSession(s) {
 
   const title = document.createElement("span");
   title.className = "session__title";
-  title.textContent = s.title || s.id;
+  title.textContent = sanitizeTitle(s.title) || s.id;
   head.append(title);
 
   if (s.project) {
