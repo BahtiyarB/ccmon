@@ -13,8 +13,8 @@ const GROUPS = [
   { key: "ended", label: "Bitti", match: (s) => s.status === "ended" },
 ];
 
-const TASK_ICON = { shell: "$", subagent: "◆", workflow: "⚙" };
-const TYPE_LABEL = { shell: "Bash", subagent: "Subagent", workflow: "Workflow" };
+const TASK_ICON = { shell: "$", subagent: "◆", workflow: "⚙", todo: "☑" };
+const TYPE_LABEL = { shell: "Bash", subagent: "Subagent", workflow: "Workflow", todo: "Görev" };
 
 // Display labels only — status keys and CSS classes (st--*, dot--*) are unchanged.
 const TASK_STATUS_LABEL = {
@@ -39,7 +39,8 @@ const el = {
 };
 
 const expanded = new Set(); // expanded session ids (inside the Oturumlar sub-list)
-const taskMetaCache = new Map(); // task id -> { endedAt, tokens, toolUses, status }
+const expandedWorkflows = new Set(); // workflow task ids whose agent breakdown is open
+const taskMetaCache = new Map(); // task id -> { endedAt, tokens, toolUses, agents, agentRows, truncated, status }
 let finishedOpen = false;
 let sessionsOpen = false;
 let openTaskId = null;      // task id whose output is shown
@@ -112,6 +113,40 @@ function taskCardTitle(task, session) {
   return sanitizeTitle(task.title) || sanitizeTitle(session.title) || task.id;
 }
 
+// groupBySession buckets task/session pairs by their session, orders tasks
+// within each group newest-first (by tsOf), and orders the groups by their
+// freshest task — the session-grouped layout mirroring Claude Desktop.
+function groupBySession(pairs, tsOf) {
+  const bySession = new Map();
+  const order = [];
+  for (const p of pairs) {
+    const id = p.session.id;
+    if (!bySession.has(id)) {
+      bySession.set(id, { session: p.session, tasks: [] });
+      order.push(id);
+    }
+    bySession.get(id).tasks.push(p.task);
+  }
+  const groups = order.map((id) => bySession.get(id));
+  for (const g of groups) {
+    g.tasks.sort((a, b) => tsOf(b) - tsOf(a));
+    g.freshest = g.tasks.reduce((mx, t) => Math.max(mx, tsOf(t)), -Infinity);
+  }
+  groups.sort((a, b) => b.freshest - a.freshest);
+  return groups;
+}
+
+// renderSessionGroupHeader renders a "▾ <session title> · <project leaf>" row
+// above a session's task cards. Not interactive — a label, not a toggle.
+function renderSessionGroupHeader(session) {
+  const h = document.createElement("p");
+  h.className = "session-group";
+  const title = sanitizeTitle(session.title) || session.id;
+  const proj = projectFolder(session.project);
+  h.textContent = "▾ " + title + (proj ? " · " + proj : "");
+  return h;
+}
+
 function render(state) {
   lastState = state;
   const sessions = Array.isArray(state.sessions) ? state.sessions : [];
@@ -134,7 +169,6 @@ function render(state) {
 
 function renderRunning(items) {
   if (items.length === 0) return;
-  items.sort((a, b) => parseTS(b.task.started_at) - parseTS(a.task.started_at));
 
   const section = document.createElement("section");
   section.className = "group";
@@ -143,14 +177,16 @@ function renderRunning(items) {
   head.textContent = "Çalışan";
   section.append(head);
 
-  for (const { task, session } of items) section.append(renderTaskCard(task, session, false));
+  for (const g of groupBySession(items, (t) => parseTS(t.started_at))) {
+    section.append(renderSessionGroupHeader(g.session));
+    for (const task of g.tasks) section.append(renderTaskCard(task, g.session, false));
+  }
   el.running.append(section);
 }
 
 function renderFinished(items) {
   if (items.length === 0) return; // nothing has finished yet — nothing to show or clear
 
-  items.sort((a, b) => parseTS(b.task.ended_at) - parseTS(a.task.ended_at));
   const clearedAt = getClearedAt();
   const visible = items.filter((p) => parseTS(p.task.ended_at) > clearedAt);
 
@@ -185,7 +221,10 @@ function renderFinished(items) {
   if (finishedOpen) {
     const list = document.createElement("div");
     list.className = "finished__list";
-    for (const { task, session } of visible) list.append(renderTaskCard(task, session, true));
+    for (const g of groupBySession(visible, (t) => parseTS(t.ended_at))) {
+      list.append(renderSessionGroupHeader(g.session));
+      for (const task of g.tasks) list.append(renderTaskCard(task, g.session, true));
+    }
     section.append(list);
   }
   el.finished.append(section);
@@ -232,9 +271,11 @@ function renderSessionsSection(sessions) {
   el.sessionsSection.append(section);
 }
 
-// renderTaskCard builds one task card. Layout follows the v1.1 spec:
-// title / type+elapsed(+status chip when finished) / project (if any) /
-// subagent tokens·tool-uses meta (if derivable) / output link (if any).
+// renderTaskCard builds one compact task card inside a session group:
+// title / type+elapsed(+status chip when finished) / usage. Workflow cards
+// gain an "N agents · X tokens" summary plus an expandable agent breakdown;
+// subagent cards gain a tokens·tool-uses line. The session project lives in
+// the group header, so it is not repeated per card.
 function renderTaskCard(task, session, finished) {
   const card = document.createElement("div");
   card.className = "task-card";
@@ -266,18 +307,16 @@ function renderTaskCard(task, session, finished) {
   }
   card.append(metaLine);
 
-  const projectName = projectFolder(session.project);
-  if (projectName) {
-    const project = document.createElement("p");
-    project.className = "task-card__project";
-    project.textContent = projectName;
-    card.append(project);
+  if (task.type === "workflow") {
+    if (finished) appendWorkflowMeta(card, task);
+  } else {
+    const usage = renderTaskUsageLine(task);
+    if (usage) card.append(usage);
   }
 
-  const usage = renderTaskUsageLine(task);
-  if (usage) card.append(usage);
-
-  if (task.output_ref) {
+  // A workflow's output_ref is its transcript dir (surfaced via the agent
+  // breakdown), so no raw-output link for it.
+  if (task.output_ref && task.type !== "workflow") {
     const link = document.createElement("button");
     link.type = "button";
     link.className = "task-card__output";
@@ -287,6 +326,72 @@ function renderTaskCard(task, session, finished) {
   }
 
   return card;
+}
+
+// appendWorkflowMeta adds the finished-workflow summary ("N agents · X tokens")
+// and a collapsible per-agent breakdown to a workflow card, once the directory
+// meta resolves. Renders nothing until then (no fabricated numbers).
+function appendWorkflowMeta(card, task) {
+  const entry = taskMetaFor(task);
+  if (entry.agents == null) return;
+
+  const summary = document.createElement("p");
+  summary.className = "task-card__usage";
+  const parts = [entry.agents + " agents"];
+  if (entry.tokens != null) parts.push(fmtTokens(entry.tokens) + " tokens");
+  summary.textContent = parts.join(" · ");
+  card.append(summary);
+
+  const rows = Array.isArray(entry.agentRows) ? entry.agentRows : [];
+  if (rows.length === 0) return;
+
+  const open = expandedWorkflows.has(task.id);
+  const toggle = document.createElement("button");
+  toggle.type = "button";
+  toggle.className = "wf-toggle";
+  toggle.textContent = (open ? "▾ " : "▸ ") + "Ajanlar (" + entry.agents + ")";
+  toggle.addEventListener("click", () => {
+    if (expandedWorkflows.has(task.id)) expandedWorkflows.delete(task.id);
+    else expandedWorkflows.add(task.id);
+    render(lastState);
+  });
+  card.append(toggle);
+
+  if (open) {
+    const list = document.createElement("ul");
+    list.className = "wf-agents";
+    for (const row of rows) list.append(renderAgentRow(row));
+    if (entry.truncated) {
+      const more = document.createElement("li");
+      more.className = "wf-agent wf-agent--more";
+      more.textContent = "… (kırpıldı)";
+      list.append(more);
+    }
+    card.append(list);
+  }
+}
+
+// renderAgentRow renders one workflow agent's "name · tokens · tools · time"
+// row (the Desktop tokens·tools·time triple; missing pieces are dropped).
+function renderAgentRow(row) {
+  const li = document.createElement("li");
+  li.className = "wf-agent";
+
+  const name = document.createElement("span");
+  name.className = "wf-agent__name";
+  name.textContent = row.name || "";
+  li.append(name);
+
+  const meta = document.createElement("span");
+  meta.className = "wf-agent__meta";
+  const parts = [];
+  if (typeof row.tokens === "number") parts.push(fmtTokens(row.tokens) + " tok");
+  if (typeof row.tool_uses === "number") parts.push(row.tool_uses + " tools");
+  if (typeof row.seconds === "number" && row.seconds > 0) parts.push(fmtDur(row.seconds * 1000));
+  meta.textContent = parts.join(" · ");
+  li.append(meta);
+
+  return li;
 }
 
 // renderTaskUsageLine renders "X tokens · Y tool uses" for subagent tasks
@@ -315,7 +420,12 @@ function taskMetaFor(task) {
   const endedKey = task.ended_at || "";
   let entry = taskMetaCache.get(task.id);
   if (!entry || entry.endedAt !== endedKey) {
-    entry = { endedAt: endedKey, tokens: null, toolUses: null, status: "idle" };
+    entry = {
+      endedAt: endedKey,
+      tokens: null, toolUses: null,
+      agents: null, agentRows: null, truncated: false,
+      status: "idle",
+    };
     taskMetaCache.set(task.id, entry);
   }
   if (entry.status === "idle") {
@@ -332,6 +442,9 @@ async function fetchTaskMeta(id, entry) {
       const data = await resp.json();
       entry.tokens = typeof data.tokens === "number" ? data.tokens : null;
       entry.toolUses = typeof data.tool_uses === "number" ? data.tool_uses : null;
+      entry.agents = typeof data.agents === "number" ? data.agents : null;
+      entry.agentRows = Array.isArray(data.agent_rows) ? data.agent_rows : null;
+      entry.truncated = data.truncated === true;
     }
   } catch (e) { /* ignore — line simply stays hidden */ }
   entry.status = "done";
