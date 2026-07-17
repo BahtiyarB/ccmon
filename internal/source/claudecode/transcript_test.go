@@ -138,3 +138,25 @@ func TestTranscriptEnrichment_HookDataWins(t *testing.T) {
 		t.Errorf("project = %q, transcript must not overwrite hook project", s.Project)
 	}
 }
+
+func TestTranscriptSource_ToleratesCorruptFiles(t *testing.T) {
+	src := &claudecode.TranscriptSource{ProjectsDir: filepath.Join("testdata", "transcripts", "resilient")}
+	got := collect(t, src)
+
+	ids := map[string]bool{}
+	for _, e := range got {
+		ids[e.SessionID] = true
+	}
+	if !ids["sess-good-0003"] {
+		t.Errorf("good session missing: a corrupt file dropped the whole scan")
+	}
+	if !ids["sess-part-0004"] {
+		t.Errorf("partial (truncated last line) session missing: file wrongly dropped")
+	}
+	if ids["sess-corrupt-9999"] {
+		t.Errorf("corrupt file must not yield events")
+	}
+	if n := src.Skipped(); n != 1 {
+		t.Errorf("Skipped() = %d, want 1 (the corrupt file)", n)
+	}
+}

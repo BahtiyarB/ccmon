@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/BahtiyarB/ccmon/internal/event"
@@ -24,6 +25,13 @@ var _ source.Source = (*TranscriptSource)(nil)
 // Synthetic events it produces are never written back to the spool.
 type TranscriptSource struct {
 	ProjectsDir string // default resolved to ~/.claude/projects in Events
+
+	skipped int64 // atomic: transcript files skipped due to parse/read errors
+}
+
+// Skipped reports how many transcript files were skipped during the last scan.
+func (t *TranscriptSource) Skipped() int64 {
+	return atomic.LoadInt64(&t.skipped)
 }
 
 // transcriptLine is the subset of a transcript JSONL record ccmon reads.
@@ -57,6 +65,7 @@ func (t *TranscriptSource) Events(ctx context.Context) (<-chan event.Event, erro
 		for _, path := range matches {
 			evs, perr := parseTranscriptFile(path)
 			if perr != nil {
+				atomic.AddInt64(&t.skipped, 1)
 				continue
 			}
 			for _, e := range evs {
@@ -98,7 +107,7 @@ func parseTranscriptFile(path string) ([]event.Event, error) {
 		}
 		var rec transcriptLine
 		if err := json.Unmarshal(line, &rec); err != nil {
-			return nil, fmt.Errorf("transcript %s: %w", path, err)
+			continue // tolerate a single corrupt/partial line; keep scanning
 		}
 		if sessionID == "" && rec.SessionID != "" {
 			sessionID = rec.SessionID
