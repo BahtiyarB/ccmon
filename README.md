@@ -56,23 +56,28 @@ Prefer the terminal? Run `ccmon tui` instead of `ccmon serve` — it needs no
 server. Start a Claude Code session in any terminal or IDE and watch its
 sessions and background tasks appear live.
 
+Note: `ccmon doctor` exits non-zero until `ccmon serve` is running — the
+"serve running" line is informational, not an error, so don't be alarmed by
+the non-zero exit right after `install`.
+
 ## Screenshots
 
 Web panel:
 
-![web panel](docs/smoke-2026-07-17-panel-web.png)
+![screenshot pending — run ccmon serve to see this live](docs/smoke-2026-07-17-panel-web.png)
 
 TUI:
 
-![tui](docs/smoke-2026-07-17-tui.png)
+![screenshot pending — run ccmon serve to see this live](docs/smoke-2026-07-17-tui.png)
 
 ## Performance
 
 Background tasks show up in the panel within the design targets — **≤2 s** on
 the nudge path (server running) and **≤5 s** on the fsnotify path — and `emit`
 runs within its ~200 ms budget while always exiting 0, so it never delays a
-Claude Code session. Recorded measurements from a local end-to-end run are in
-[docs/smoke-2026-07-17.md](docs/smoke-2026-07-17.md).
+Claude Code session. A fixture-driven local run measured 510 ms nudge-path,
+311 ms fsnotify-path, and a 191 ms `emit` median (all within target); see
+[docs/smoke-2026-07-17.md](docs/smoke-2026-07-17.md) for the full transcript.
 
 ## Known limitations (v1)
 
