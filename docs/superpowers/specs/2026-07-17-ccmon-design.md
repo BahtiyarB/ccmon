@@ -151,7 +151,7 @@ ccmon tui              # bağımsız TUI
 - Görev tıklama → çıktı görünümü (son N satır, canlı tail)
 - SSE canlı güncelleme; koyu/açık tema (`prefers-color-scheme`)
 
-**TUI** (bubbletea): sol sütun oturumlar, sağ sütun seçili oturumun görevleri, alt panel çıktı önizlemesi; `↑↓` gezinme, `Enter` detay, `o` çıktıyı editörde aç, `q` çıkış; fsnotify ile canlı.
+**TUI** (bubbletea): sol sütun oturumlar, sağ sütun seçili oturumun görevleri, alt panel çıktı önizlemesi; `↑↓` gezinme, `Enter` detay, `o` çıktıyı editörde aç, `s` **oturum sütununu gizle/göster** (gizliyken görev+çıktı alanı genişler; seçili oturum başlıkta gösterilir), `q` çıkış; fsnotify ile canlı.
 
 ## 8. Hata Yönetimi
 
