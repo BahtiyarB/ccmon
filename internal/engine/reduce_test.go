@@ -2,6 +2,7 @@ package engine
 
 import (
 	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -289,5 +290,41 @@ func TestReduce_UnknownEventsIgnored(t *testing.T) {
 	got2 := Reduce(evts2, at(1*time.Second))
 	if len(got2.Sessions) != 1 || got2.Sessions[0].Harness != "some-other-cli" {
 		t.Fatalf("unknown harness session = %+v, want passthrough", got2.Sessions)
+	}
+}
+
+func TestReduce_SessionGroupingAndDeterminism(t *testing.T) {
+	evts := []event.Event{
+		// ended session, with the MOST RECENT activity among the degraded groups
+		promptEv(at(0), "ended", "e"),
+		ev(at(30*time.Second), "ended", event.KindSessionEnded),
+		// stale session (working, no events for >10m)
+		promptEv(at(0), "stale", "s"),
+		// idle session (waiting_input, >5m)
+		promptEv(at(0), "idle", "i"),
+		ev(at(1*time.Second), "idle", event.KindTurnEnded),
+		// waiting_input session (turn ends late so it stays waiting)
+		promptEv(at(0), "waiting", "w"),
+		ev(at(11*time.Minute), "waiting", event.KindTurnEnded),
+		// working session, freshest activity
+		promptEv(at(0), "working", "wk"),
+		promptEv(at(11*time.Minute), "working", "wk2"),
+	}
+	now := at(11*time.Minute + 30*time.Second)
+
+	got := Reduce(evts, now)
+	gotIDs := make([]string, len(got.Sessions))
+	for i, s := range got.Sessions {
+		gotIDs[i] = s.ID
+	}
+	wantIDs := []string{"working", "waiting", "idle", "stale", "ended"}
+	if !reflect.DeepEqual(gotIDs, wantIDs) {
+		t.Fatalf("session order = %v, want %v", gotIDs, wantIDs)
+	}
+
+	// Determinism: repeated reduction of identical input yields identical State.
+	// Go map iteration is randomized, so equality proves the sort is total.
+	if !reflect.DeepEqual(Reduce(evts, now), Reduce(evts, now)) {
+		t.Errorf("Reduce is not deterministic for identical input")
 	}
 }

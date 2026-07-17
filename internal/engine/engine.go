@@ -176,6 +176,10 @@ func (b *builder) snapshot(now time.Time) State {
 	}
 	sort.SliceStable(sessions, func(i, j int) bool {
 		a, c := sessions[i], sessions[j]
+		ra, rc := statusRank(a.Status), statusRank(c.Status)
+		if ra != rc {
+			return ra < rc
+		}
 		if !a.LastActivity.Equal(c.LastActivity) {
 			return a.LastActivity.After(c.LastActivity)
 		}
@@ -274,6 +278,23 @@ func truncateRunes(s string, n int) string {
 		return s
 	}
 	return string(r[:n])
+}
+
+func statusRank(st SessionStatus) int {
+	switch st {
+	case SessionWorking:
+		return 0
+	case SessionWaitingInput:
+		return 1
+	case SessionIdle:
+		return 2
+	case SessionStale:
+		return 3
+	case SessionEnded:
+		return 4
+	default:
+		return 5
+	}
 }
 
 func handledKind(k event.Kind) bool {
