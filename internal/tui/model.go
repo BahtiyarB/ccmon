@@ -78,6 +78,15 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			}
 		}
 		return m, nil
+	case "s":
+		m.status = ""
+		m.sessionsHidden = !m.sessionsHidden
+		if m.sessionsHidden {
+			m.focus = focusTasks
+		} else {
+			m.focus = focusSessions
+		}
+		return m, nil
 	}
 	return m, nil
 }

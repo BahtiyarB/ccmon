@@ -165,3 +165,35 @@ func TestChangingSessionResetsTaskCursor(t *testing.T) {
 		t.Fatalf("selectedTask = %d, want 0 after session change", m.selectedTask)
 	}
 }
+
+func TestToggleSessionsColumn(t *testing.T) {
+	m := modelWith(3, 2)
+	m, _ = press(t, m, "down")
+	m, _ = press(t, m, "s")
+	if !m.sessionsHidden {
+		t.Fatalf("sessionsHidden = false, want true after s")
+	}
+	if m.selectedSession != 1 {
+		t.Fatalf("selectedSession = %d, want 1 preserved while hidden", m.selectedSession)
+	}
+	if m.focus != focusTasks {
+		t.Fatalf("focus = %v, want focusTasks while hidden", m.focus)
+	}
+	m, _ = press(t, m, "down")
+	if m.selectedTask != 1 {
+		t.Fatalf("selectedTask = %d, want 1 while hidden", m.selectedTask)
+	}
+	if m.selectedSession != 1 {
+		t.Fatalf("selectedSession = %d, want 1 unchanged while hidden", m.selectedSession)
+	}
+	m, _ = press(t, m, "s")
+	if m.sessionsHidden {
+		t.Fatalf("sessionsHidden = true, want false after second s")
+	}
+	if m.selectedSession != 1 {
+		t.Fatalf("selectedSession = %d, want 1 after unhide", m.selectedSession)
+	}
+	if m.focus != focusSessions {
+		t.Fatalf("focus = %v, want focusSessions after unhide", m.focus)
+	}
+}
