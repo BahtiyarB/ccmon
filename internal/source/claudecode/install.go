@@ -1,0 +1,230 @@
+package claudecode
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+)
+
+// InstallResult reports what an Install call did.
+type InstallResult struct {
+	Changed    bool
+	BackupPath string // set to "<settings>.bak" on the first change only
+}
+
+// eventSpec is a managed Claude Code hook event. Bash tool events carry the
+// "Bash" matcher; all other events carry no matcher.
+type eventSpec struct {
+	name    string
+	matcher string // "" when the event has no matcher
+}
+
+// managedEvents lists every hook event ccmon installs, in spec §5.1 order.
+func managedEvents() []eventSpec {
+	return []eventSpec{
+		{"SessionStart", ""},
+		{"SessionEnd", ""},
+		{"UserPromptSubmit", ""},
+		{"Stop", ""},
+		{"SubagentStart", ""},
+		{"SubagentStop", ""},
+		{"TaskCreated", ""},
+		{"TaskCompleted", ""},
+		{"Notification", ""},
+		{"PreToolUse", "Bash"},
+		{"PostToolUse", "Bash"},
+		{"PostToolUseFailure", "Bash"},
+	}
+}
+
+type hookCmd struct {
+	Type    string   `json:"type"`
+	Command string   `json:"command"`
+	Args    []string `json:"args,omitempty"`
+	Async   bool     `json:"async,omitempty"`
+	Timeout int      `json:"timeout,omitempty"`
+}
+
+type hookGroup struct {
+	Matcher string    `json:"matcher,omitempty"`
+	Hooks   []hookCmd `json:"hooks"`
+}
+
+// hookIsOurs reports whether a hook command is one ccmon installed:
+// args[0]=="emit" and the command basename is exactly "ccmon" or "ccmon.exe"
+// (case-sensitive exact match, per the locked master contract
+// basename(command)∈{ccmon,ccmon.exe}).
+func hookIsOurs(h hookCmd) bool {
+	if len(h.Args) == 0 || h.Args[0] != "emit" {
+		return false
+	}
+	base := filepath.Base(h.Command)
+	return base == "ccmon" || base == "ccmon.exe"
+}
+
+// groupIsOurs reports whether a raw matcher group contains a ccmon hook.
+func groupIsOurs(raw json.RawMessage) bool {
+	var g hookGroup
+	if err := json.Unmarshal(raw, &g); err != nil {
+		return false
+	}
+	for _, h := range g.Hooks {
+		if hookIsOurs(h) {
+			return true
+		}
+	}
+	return false
+}
+
+// ourGroup builds the ccmon matcher group for one event.
+func ourGroup(spec eventSpec, binPath string) hookGroup {
+	return hookGroup{
+		Matcher: spec.matcher,
+		Hooks: []hookCmd{{
+			Type:    "command",
+			Command: binPath,
+			Args:    []string{"emit"},
+			Async:   true,
+			Timeout: 5,
+		}},
+	}
+}
+
+// readOrEmpty reads a settings file, treating a missing file as empty content.
+func readOrEmpty(path string) ([]byte, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return []byte{}, nil
+		}
+		return nil, fmt.Errorf("read settings: %w", err)
+	}
+	return data, nil
+}
+
+// utf8BOM is the byte order mark Windows editors and PowerShell often prepend
+// to settings.json; encoding/json rejects it, so it is stripped before parsing.
+var utf8BOM = []byte{0xEF, 0xBB, 0xBF}
+
+// parseTop parses the top-level settings object, preserving unknown keys as
+// raw JSON. A leading UTF-8 BOM is stripped; empty/whitespace-only input is
+// treated as an empty object.
+func parseTop(data []byte) (map[string]json.RawMessage, error) {
+	data = bytes.TrimPrefix(data, utf8BOM)
+	if len(bytes.TrimSpace(data)) == 0 {
+		return map[string]json.RawMessage{}, nil
+	}
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(data, &top); err != nil {
+		return nil, fmt.Errorf("invalid settings JSON: %w", err)
+	}
+	if top == nil {
+		top = map[string]json.RawMessage{}
+	}
+	return top, nil
+}
+
+// parseHooks parses the "hooks" section into event -> raw matcher groups,
+// preserving foreign groups byte-for-byte.
+func parseHooks(top map[string]json.RawMessage) (map[string][]json.RawMessage, error) {
+	hooks := map[string][]json.RawMessage{}
+	raw, ok := top["hooks"]
+	if !ok {
+		return hooks, nil
+	}
+	if err := json.Unmarshal(raw, &hooks); err != nil {
+		return nil, fmt.Errorf("invalid hooks section: %w", err)
+	}
+	if hooks == nil {
+		hooks = map[string][]json.RawMessage{}
+	}
+	return hooks, nil
+}
+
+// encodeTop re-attaches the hooks section and marshals the settings object.
+// An empty hooks map drops the "hooks" key entirely.
+func encodeTop(top map[string]json.RawMessage, hooks map[string][]json.RawMessage) ([]byte, error) {
+	if len(hooks) == 0 {
+		delete(top, "hooks")
+	} else {
+		rawHooks, err := json.Marshal(hooks)
+		if err != nil {
+			return nil, fmt.Errorf("marshal hooks: %w", err)
+		}
+		top["hooks"] = json.RawMessage(rawHooks)
+	}
+	out, err := json.MarshalIndent(top, "", "  ")
+	if err != nil {
+		return nil, fmt.Errorf("marshal settings: %w", err)
+	}
+	out = append(out, '\n')
+	return out, nil
+}
+
+// buildInstalled returns the canonical settings content with ccmon hooks
+// installed for binPath. Foreign top-level keys and foreign hook groups are
+// preserved; existing ccmon groups are replaced.
+func buildInstalled(data []byte, binPath string) ([]byte, error) {
+	top, err := parseTop(data)
+	if err != nil {
+		return nil, err
+	}
+	hooks, err := parseHooks(top)
+	if err != nil {
+		return nil, err
+	}
+	for _, spec := range managedEvents() {
+		groups := hooks[spec.name]
+		kept := make([]json.RawMessage, 0, len(groups)+1)
+		for _, g := range groups {
+			if !groupIsOurs(g) {
+				kept = append(kept, g)
+			}
+		}
+		rawGroup, err := json.Marshal(ourGroup(spec, binPath))
+		if err != nil {
+			return nil, fmt.Errorf("marshal hook group: %w", err)
+		}
+		kept = append(kept, json.RawMessage(rawGroup))
+		hooks[spec.name] = kept
+	}
+	return encodeTop(top, hooks)
+}
+
+// Install installs ccmon hooks into settingsPath for binPath. It is idempotent
+// (no change → Changed=false, no backup), touches no non-ccmon entries, and on
+// invalid JSON returns an error without modifying the file. On the first change
+// to an existing file it writes a "<settings>.bak" backup.
+func Install(settingsPath, binPath string) (InstallResult, error) {
+	orig, err := readOrEmpty(settingsPath)
+	if err != nil {
+		return InstallResult{}, err
+	}
+	next, err := buildInstalled(orig, binPath)
+	if err != nil {
+		return InstallResult{}, err
+	}
+	if bytes.Equal(orig, next) {
+		return InstallResult{Changed: false}, nil
+	}
+	res := InstallResult{Changed: true}
+	origExists := true
+	if _, statErr := os.Stat(settingsPath); os.IsNotExist(statErr) {
+		origExists = false
+	}
+	bakPath := settingsPath + ".bak"
+	if origExists {
+		if _, statErr := os.Stat(bakPath); os.IsNotExist(statErr) {
+			if err := os.WriteFile(bakPath, orig, 0o644); err != nil {
+				return InstallResult{}, fmt.Errorf("write backup: %w", err)
+			}
+			res.BackupPath = bakPath
+		}
+	}
+	if err := os.WriteFile(settingsPath, next, 0o644); err != nil {
+		return InstallResult{}, fmt.Errorf("write settings: %w", err)
+	}
+	return res, nil
+}

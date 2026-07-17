@@ -1,0 +1,19 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Edit",
+        "hooks": [
+          { "type": "command", "command": "/usr/local/bin/audit", "args": ["log"] }
+        ]
+      }
+    ],
+    "PreCompact": [
+      {
+        "hooks": [
+          { "type": "command", "command": "/usr/local/bin/audit", "args": ["compact"] }
+        ]
+      }
+    ]
+  }
+}
