@@ -17,6 +17,13 @@ import (
 // generic event to the spool, and best-effort nudges a running serve. It never
 // fails the calling hook: every path returns exit code 0.
 func runEmit(stdin io.Reader, now time.Time) int {
+	// NFR1: exit 0 under every condition, including unexpected panics; not
+	// reachable through public seams today, guarded as insurance.
+	defer func() {
+		if r := recover(); r != nil {
+			logEmit(fmt.Sprintf("panic recovered: %v", r))
+		}
+	}()
 	data, err := io.ReadAll(stdin)
 	if err != nil {
 		logEmit(fmt.Sprintf("read stdin: %v", err))
