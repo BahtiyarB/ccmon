@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/BahtiyarB/ccmon/internal/event"
@@ -79,11 +80,13 @@ func parseTranscriptFile(path string) ([]event.Event, error) {
 	}
 
 	var (
-		sessionID string
-		project   string
-		model     string
-		startTS   time.Time
-		haveStart bool
+		sessionID   string
+		project     string
+		model       string
+		firstPrompt string
+		startTS     time.Time
+		lastTS      time.Time
+		haveStart   bool
 	)
 
 	sc := bufio.NewScanner(bytes.NewReader(data))
@@ -103,12 +106,20 @@ func parseTranscriptFile(path string) ([]event.Event, error) {
 		if project == "" && rec.CWD != "" {
 			project = rec.CWD
 		}
-		if ts, ok := parseTS(rec.Timestamp); ok && !haveStart {
-			startTS = ts
-			haveStart = true
+		if ts, ok := parseTS(rec.Timestamp); ok {
+			if !haveStart {
+				startTS = ts
+				haveStart = true
+			}
+			lastTS = ts
 		}
 		if rec.Type == "assistant" && model == "" {
 			model = rec.Message.Model
+		}
+		if rec.Type == "user" && firstPrompt == "" {
+			if txt := userText(rec.Message.Content); txt != "" {
+				firstPrompt = txt
+			}
 		}
 	}
 	if err := sc.Err(); err != nil {
@@ -122,7 +133,7 @@ func parseTranscriptFile(path string) ([]event.Event, error) {
 	if err != nil {
 		return nil, fmt.Errorf("marshal session raw: %w", err)
 	}
-	return []event.Event{{
+	evs := []event.Event{{
 		V:         1,
 		TS:        startTS,
 		Harness:   Harness,
@@ -130,7 +141,53 @@ func parseTranscriptFile(path string) ([]event.Event, error) {
 		Project:   project,
 		Kind:      event.KindSessionStarted,
 		Raw:       sessRaw,
-	}}, nil
+	}}
+	if firstPrompt != "" {
+		promptRaw, err := json.Marshal(map[string]string{"prompt": firstPrompt})
+		if err != nil {
+			return nil, fmt.Errorf("marshal prompt raw: %w", err)
+		}
+		evs = append(evs, event.Event{
+			V:         1,
+			TS:        lastTS, // recency -> drives engine LastActivity
+			Harness:   Harness,
+			SessionID: sessionID,
+			Project:   project,
+			Kind:      event.KindPromptSubmitted,
+			Raw:       promptRaw,
+		})
+	}
+	return evs, nil
+}
+
+// userText extracts plain text from a transcript user message's content,
+// which may be a JSON string or an array of content blocks. Tool-result
+// arrays (no "text" block) yield an empty string.
+func userText(raw json.RawMessage) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	var s string
+	if err := json.Unmarshal(raw, &s); err == nil {
+		return strings.TrimSpace(s)
+	}
+	var blocks []struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	}
+	if err := json.Unmarshal(raw, &blocks); err == nil {
+		var b strings.Builder
+		for _, blk := range blocks {
+			if blk.Type == "text" && blk.Text != "" {
+				if b.Len() > 0 {
+					b.WriteByte(' ')
+				}
+				b.WriteString(blk.Text)
+			}
+		}
+		return strings.TrimSpace(b.String())
+	}
+	return ""
 }
 
 // parseTS parses an RFC3339 transcript timestamp into UTC.

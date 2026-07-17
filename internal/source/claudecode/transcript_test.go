@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/BahtiyarB/ccmon/internal/engine"
 	"github.com/BahtiyarB/ccmon/internal/event"
 	claudecode "github.com/BahtiyarB/ccmon/internal/source/claudecode"
 )
@@ -67,5 +68,73 @@ func TestTranscriptSource_Discovers(t *testing.T) {
 	}
 	if m["model"] != "claude-fable-5" {
 		t.Errorf("raw.model = %q, want claude-fable-5", m["model"])
+	}
+}
+
+// findSession returns the session with the given id or fails the test.
+func findSession(t *testing.T, st engine.State, id string) engine.Session {
+	t.Helper()
+	for _, s := range st.Sessions {
+		if s.ID == id {
+			return s
+		}
+	}
+	t.Fatalf("session %q not found (%d sessions in state)", id, len(st.Sessions))
+	return engine.Session{}
+}
+
+func TestTranscriptSource_EnrichesTitle(t *testing.T) {
+	src := &claudecode.TranscriptSource{ProjectsDir: filepath.Join("testdata", "transcripts", "enrich")}
+	got := collect(t, src)
+
+	if len(got) != 2 {
+		t.Fatalf("want 2 events (session_started + prompt_submitted), got %d: %+v", len(got), got)
+	}
+	if got[0].Kind != event.KindSessionStarted {
+		t.Errorf("event[0] kind = %q, want session_started", got[0].Kind)
+	}
+	if m := rawMap(t, got[0].Raw); m["model"] != "claude-opus-4-8" {
+		t.Errorf("raw.model = %q, want claude-opus-4-8", m["model"])
+	}
+
+	p := got[1]
+	if p.Kind != event.KindPromptSubmitted {
+		t.Fatalf("event[1] kind = %q, want prompt_submitted", p.Kind)
+	}
+	if p.SessionID != "sess-beta-0002" {
+		t.Errorf("prompt session_id = %q, want sess-beta-0002", p.SessionID)
+	}
+	// prompt_submitted carries the last activity timestamp (recency).
+	wantTS := time.Date(2026, 7, 11, 9, 3, 0, 0, time.UTC)
+	if !p.TS.Equal(wantTS) {
+		t.Errorf("prompt ts = %v, want %v (last activity)", p.TS, wantTS)
+	}
+	if m := rawMap(t, p.Raw); m["prompt"] != "Add pagination to the users endpoint" {
+		t.Errorf("raw.prompt = %q, want first user message", m["prompt"])
+	}
+}
+
+func TestTranscriptEnrichment_HookDataWins(t *testing.T) {
+	src := &claudecode.TranscriptSource{ProjectsDir: filepath.Join("testdata", "transcripts", "enrich")}
+	tx := collect(t, src) // transcript enrichment events for sess-beta-0002
+
+	start := time.Date(2026, 7, 11, 9, 0, 0, 0, time.UTC)
+	hook := []event.Event{
+		{V: 1, TS: start, Harness: claudecode.Harness, SessionID: "sess-beta-0002",
+			Project: `D:\AI\Projects\Beta`, Kind: event.KindSessionStarted},
+		{V: 1, TS: start.Add(1 * time.Minute), Harness: claudecode.Harness, SessionID: "sess-beta-0002",
+			Project: `D:\AI\Projects\Beta`, Kind: event.KindPromptSubmitted,
+			Raw: json.RawMessage(`{"prompt":"HOOK real prompt"}`)},
+	}
+	// Serve/tui ordering contract: hook events are reduced before transcript enrichment.
+	all := append(append([]event.Event{}, hook...), tx...)
+	st := engine.Reduce(all, start.Add(2*time.Minute))
+
+	s := findSession(t, st, "sess-beta-0002")
+	if s.Title != "HOOK real prompt" {
+		t.Errorf("title = %q, want hook prompt to win over transcript enrichment", s.Title)
+	}
+	if s.Project != `D:\AI\Projects\Beta` {
+		t.Errorf("project = %q, transcript must not overwrite hook project", s.Project)
 	}
 }
