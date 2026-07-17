@@ -65,3 +65,36 @@
   agent_rows; mtime önbelleği; subagent regresyonu.
 - S6: gruplu listede gezinme başlık satırlarını atlar; grup içi clamp; mevcut testler taşınır.
 - Panel JS seam değil: S4 + kontrolör görsel doğrulaması.
+
+---
+
+## v1.2.1 Addendum — Ajan İç İçe Yerleştirme (canlı testten çıkan bulgular)
+
+Canlı test bulguları (2026-07-17, kart-testi-fresh koşusu):
+1. Workflow ajanları `SubagentStart/Stop` ÜRETİYOR (`agent_type: "workflow-subagent"`) ve
+   `agent_transcript_path` → `...\workflows\wf_<id>\agent-<aid>.jsonl`. Yani ajanın üst
+   dizini, workflow kartının transcript dizinidir — deterministik ebeveyn anahtarı.
+2. `-p`/erken biten oturumlarda `PostToolUse(Workflow)` düşmeyebilir → kart output_ref'siz
+   ve `durduruldu` kalır.
+
+### Değişiklikler (engine'e DOKUNMADAN — sunum katmanında)
+- **İç içe yerleştirme:** state sunumunda (api tarafında sessions→gruplar üretilirken ya da
+  web/tui render'ında — implementer en az-değişiklikli katmanı seçer ve raporlar) bir görev
+  şu koşulu sağlıyorsa TOP-LEVEL listeden çıkar ve ebeveyn workflow kartının `agent_rows`'una
+  girer: `type==subagent` VE `output_ref`'inin üst dizini, aynı oturumdaki bir workflow
+  görevinin `output_ref`'ine eşit VEYA `...\workflows\wf_*` kalıbında olup o oturumda
+  TEK workflow görevi varsa ona bağlanır.
+- **Dizin mirası:** workflow görevi output_ref'sizse ve o oturumda üst dizini `wf_*` olan
+  workflow-subagent çocuklar varsa, kartın etkin output_ref'i o `wf_*` dizinidir
+  (dir-meta bununla çalışır). Görüntüde durum `durduruldu` + tüm çocuklar `tamamlandı` ise
+  durum çipi yanına `(çocuklar tamam)` eki — engine statüsü DEĞİŞMEZ, sahte "tamamlandı" yok.
+- **Canlı ajan satırları:** ÇALIŞAN workflow kartında bağlanmış çocuklar canlı satır olarak
+  gösterilir (ad=çocuk başlığı/agent_type, süre canlı, tokens çocuk /meta'sından) —
+  Desktop'ın Phases-benzeri canlı görünümünün hook-tabanlı karşılığı.
+- TUI aynı iç içe modeli uygular (çocuklar karta katlanır; Enter kartı açar/kapar).
+
+### Testler
+- S4: sunum uçlarında (api/state'i tüketen taraf neredeyse orada) nesting senaryosu —
+  1 workflow + 2 bağlı subagent → top-level'da tek kart, çocuklar agent_rows'ta;
+  output_ref'siz workflow + çocuklar → miras dizin; bağsız subagent top-level kalır.
+- S6: TUI katlama/gezinme.
