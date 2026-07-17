@@ -110,16 +110,22 @@ func (b *builder) apply(e event.Event) {
 		s.base = SessionEnded
 	case event.KindTaskStarted:
 		if e.Task != nil {
-			if _, ok := s.tasks[e.Task.ID]; !ok {
-				s.tasks[e.Task.ID] = &taskAcc{
-					id:        e.Task.ID,
-					sessionID: s.id,
-					typ:       e.Task.Type,
-					title:     e.Task.Title,
-					status:    TaskRunning,
-					startedAt: e.TS,
-					outputRef: e.Task.OutputRef,
-				}
+			t := s.tasks[e.Task.ID]
+			if t == nil {
+				t = &taskAcc{id: e.Task.ID, sessionID: s.id}
+				s.tasks[e.Task.ID] = t
+			}
+			t.status = TaskRunning
+			t.startedAt = e.TS
+			t.endedAt = time.Time{}
+			if e.Task.Title != "" {
+				t.title = e.Task.Title
+			}
+			if e.Task.Type != "" {
+				t.typ = e.Task.Type
+			}
+			if e.Task.OutputRef != "" {
+				t.outputRef = e.Task.OutputRef
 			}
 		}
 	case event.KindTaskEnded:

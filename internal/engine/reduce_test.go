@@ -244,3 +244,24 @@ func TestReduce_OpenTasksStopped(t *testing.T) {
 		t.Fatalf("ended open task = %+v, want stopped", sB.Tasks)
 	}
 }
+
+func TestReduce_TaskRestart(t *testing.T) {
+	sid := "s1"
+	evts := []event.Event{
+		promptEv(at(0), sid, "retry"),
+		taskStartEv(at(1*time.Second), sid, "shell-1", event.TaskShell, "cmd"),
+		taskEndEv(at(2*time.Second), sid, "shell-1", event.StatusCompleted),
+		taskStartEv(at(3*time.Second), sid, "shell-1", event.TaskShell, "cmd"),
+	}
+	now := at(4 * time.Second)
+	s := Reduce(evts, now).Sessions[0]
+	if len(s.Tasks) != 1 {
+		t.Fatalf("expected 1 task, got %d", len(s.Tasks))
+	}
+	if s.Tasks[0].Status != TaskRunning {
+		t.Errorf("Status = %q, want %q", s.Tasks[0].Status, TaskRunning)
+	}
+	if !s.Tasks[0].EndedAt.IsZero() {
+		t.Errorf("EndedAt = %v, want zero after restart", s.Tasks[0].EndedAt)
+	}
+}
