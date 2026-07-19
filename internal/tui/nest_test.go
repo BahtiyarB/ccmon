@@ -133,6 +133,35 @@ func TestRunningWorkflowElapsedFreezesWhenChildrenDone(t *testing.T) {
 	}
 }
 
+// TestRunningWorkflowLineNotesChildrenDone: a workflow the engine still reports
+// running but whose bound children have all finished gets the "(çocuklar tamam)"
+// note on its entry line, while one with a still-running child does not.
+func TestRunningWorkflowLineNotesChildrenDone(t *testing.T) {
+	done := runningEntries(nestWFState(t, engine.TaskRunning, engine.TaskCompleted))
+	wf, ok := entryByID(done, "wf-1")
+	if !ok {
+		t.Fatal("wf-1 missing from running top-level")
+	}
+	if !wf.childrenDone {
+		t.Fatal("childrenDone = false, want true (children completed)")
+	}
+	if line := taskEntryLine(wf); !strings.Contains(line, "(çocuklar tamam)") {
+		t.Errorf("entry line = %q, want a (çocuklar tamam) note", line)
+	}
+
+	live := runningEntries(nestWFState(t, engine.TaskRunning, engine.TaskRunning))
+	wfLive, ok := entryByID(live, "wf-1")
+	if !ok {
+		t.Fatal("wf-1 missing from running top-level")
+	}
+	if wfLive.childrenDone {
+		t.Fatal("childrenDone = true, want false (a child still running)")
+	}
+	if line := taskEntryLine(wfLive); strings.Contains(line, "(çocuklar tamam)") {
+		t.Errorf("entry line = %q, want NO (çocuklar tamam) note while a child runs", line)
+	}
+}
+
 func TestEnterTogglesWorkflowExpansion(t *testing.T) {
 	m := modelWithState(nestWFState(t, engine.TaskRunning, engine.TaskRunning))
 	task, ok := m.currentTask()

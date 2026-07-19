@@ -455,7 +455,12 @@ function appendWorkflowChildren(card, task) {
 
   const summary = document.createElement("p");
   summary.className = "task-card__usage";
-  summary.textContent = children.length + " agents (canlı)";
+  // The engine still reports the workflow running (async Workflow tool call,
+  // no completion signal), but once every bound child has finished the "(canlı)"
+  // suffix is misleading — switch it to "(çocuklar tamam)". Only a genuinely-
+  // running child keeps "(canlı)".
+  const suffix = task.children_done ? "(çocuklar tamam)" : "(canlı)";
+  summary.textContent = children.length + " agents " + suffix;
   card.append(summary);
 
   const list = document.createElement("ul");

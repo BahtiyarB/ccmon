@@ -148,18 +148,24 @@ func projectLeaf(project string) string {
 }
 
 // taskEntryLine is the display text after the type/elapsed columns: the entry
-// title, with a finished workflow's "N agents · X tokens" suffix and — when the
-// engine left it "stopped" though its children all finished — a
-// "(çocuklar tamam)" note appended.
+// title, with a finished workflow's "N agents · X tokens" suffix and a
+// "(çocuklar tamam)" note whenever the card's bound children have all finished
+// but the engine status is not a clean completion — whether it left the
+// workflow "stopped" (early-ended -p session) or still "running" (async
+// Workflow tool call with no completion signal). A genuinely-running child
+// (childrenDone false) omits the note; the engine status is never rewritten.
 func taskEntryLine(e taskEntry) string {
 	title := taskEntryTitle(e)
-	if e.task.Type == event.TaskWorkflow && e.task.Status != engine.TaskRunning {
+	if e.task.Type != event.TaskWorkflow {
+		return title
+	}
+	if e.task.Status != engine.TaskRunning {
 		if s := workflowSuffix(e.effectiveRef); s != "" {
 			title += " · " + s
 		}
-		if e.task.Status == engine.TaskStopped && e.childrenDone {
-			title += " (çocuklar tamam)"
-		}
+	}
+	if e.childrenDone && (e.task.Status == engine.TaskStopped || e.task.Status == engine.TaskRunning) {
+		title += " (çocuklar tamam)"
 	}
 	return title
 }
