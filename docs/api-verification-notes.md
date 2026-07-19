@@ -4,7 +4,7 @@
 
 ## 1. Claude Code Hook'ları — TAMAMEN DOĞRULANDI ✓
 
-Spec §5.1'deki 11 hook'un hepsi mevcut: `SessionStart`, `SessionEnd`, `UserPromptSubmit`, `Stop`,
+Spec §5.1'deki 12 hook'un hepsi mevcut: `SessionStart`, `SessionEnd`, `UserPromptSubmit`, `Stop`,
 `SubagentStart`, `SubagentStop`, `TaskCreated`, `TaskCompleted`, `PreToolUse`, `PostToolUse`,
 `PostToolUseFailure`, `Notification`. Hook'lar JSON'u **stdin** ile alır. Exit 0 = başarı.
 
@@ -20,8 +20,8 @@ ops. `agent_id` / `agent_type` (araç olayı bir subagent içinden geliyorsa).
 | `Stop` | `last_assistant_message`, ops. `agent_id` |
 | `SubagentStart`/`SubagentStop` | `agent_id`, `agent_type`, `agent_transcript_path` (+Stop'ta `last_assistant_message`) |
 | `TaskCreated`/`TaskCompleted` | `task_id`, `task_subject`, `task_description` — DÜZELTME (2026-07-17 canlı yakalama): resmî doküman `task_title` diyordu, GERÇEK yükler `task_subject` taşıyor; parser subject→title fallback'lı okur. Bu olaylar oturum GÖREV LİSTESİ (todo) öğeleridir |
-| `PreToolUse`/`PostToolUse` | `tool_name`, `tool_input` (+Post'ta `tool_response`) |
-| `PostToolUseFailure` | `tool_name`, `tool_input`, `tool_error` |
+| `PreToolUse`/`PostToolUse` | `tool_name`, `tool_input` (+Post'ta `tool_response`). Workflow tool da yakalanır (matcher `Bash\|Workflow`; obje yanıttan `transcriptDir` okunur, `async_launched` kartı açık tutar) |
+| `PostToolUseFailure` | `tool_name`, `tool_input`, `tool_error` — `tool_error` şu an decode edilmez, Raw'da saklanır |
 | `Notification` | `type` (`agent_needs_input`, `agent_completed`, `permission_prompt`, `idle_prompt`, …), `message` |
 
 ### Tasarımı etkileyen keşifler → uygulanacak düzeltmeler
