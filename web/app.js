@@ -676,17 +676,15 @@ function renderSession(s) {
     head.append(badge);
   }
 
-  const dur = document.createElement("span");
-  dur.className = "dur";
-  dur.dataset.start = String(parseTS(s.last_activity));
   // The session header duration is a live "since last activity" ticker. An
-  // ended session accrues no further activity, so pin its end to last_activity
-  // — updateDurations then treats it as frozen instead of climbing against the
-  // wall clock forever. Live sessions keep ticking (no dataset.end).
-  if (s.status === "ended") {
-    dur.dataset.end = String(parseTS(s.last_activity));
+  // ended session accrues no further activity — a frozen start==end ticker
+  // would always read "<1s", so show no duration at all for ended sessions.
+  if (s.status !== "ended") {
+    const dur = document.createElement("span");
+    dur.className = "dur";
+    dur.dataset.start = String(parseTS(s.last_activity));
+    head.append(dur);
   }
-  head.append(dur);
 
   head.addEventListener("click", () => {
     if (expanded.has(s.id)) expanded.delete(s.id);
