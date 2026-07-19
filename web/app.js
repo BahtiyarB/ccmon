@@ -109,8 +109,22 @@ function sanitizeTitle(s) {
   return s.replace(/<[^>]*>?/g, " ").replace(/\s+/g, " ").trim();
 }
 
+// preferMetaName swaps a generic agent_type token (a single word with no
+// spaces — e.g. "general-purpose", "workflow-subagent") for the readable name
+// meta derived from the agent's first prompt, once that meta resolves. A title
+// that already has spaces is a real description and is kept as-is.
+function preferMetaName(task, raw) {
+  if (raw && !/\s/.test(raw)) {
+    const entry = taskMetaFor(task);
+    if (entry.name) return entry.name;
+  }
+  return raw;
+}
+
 function taskCardTitle(task, session) {
-  return sanitizeTitle(task.title) || sanitizeTitle(session.title) || task.id;
+  let raw = sanitizeTitle(task.title);
+  if (task.type === "subagent") raw = preferMetaName(task, raw);
+  return raw || sanitizeTitle(session.title) || task.id;
 }
 
 // groupBySession buckets task/session pairs by their session, orders tasks
@@ -322,6 +336,9 @@ function renderTaskCard(task, session, finished) {
       note.textContent = "(çocuklar tamam)";
       metaLine.append(note);
     }
+  } else if (task.type === "subagent" || task.type === "workflow") {
+    const badge = ghostBadge(task);
+    if (badge) metaLine.append(badge);
   }
   card.append(metaLine);
 
@@ -419,7 +436,7 @@ function renderLiveChildRow(child) {
 
   const name = document.createElement("span");
   name.className = "wf-agent__name";
-  name.textContent = sanitizeTitle(child.title) || TYPE_LABEL[child.type] || child.type;
+  name.textContent = preferMetaName(child, sanitizeTitle(child.title)) || TYPE_LABEL[child.type] || child.type;
   li.append(name);
 
   const meta = document.createElement("span");
@@ -463,6 +480,23 @@ function renderAgentRow(row) {
   return li;
 }
 
+// ghostBadge flags a running subagent/workflow card whose transcript has gone
+// quiet — its meta.last_activity_unix is more than 15 minutes old (a "ghost
+// runner": e.g. a subagent whose SubagentStop never arrived, so it shows
+// running for hours while its transcript file stopped advancing). Display-only,
+// no engine/status change. Returns null when meta carries no last_activity
+// (e.g. workflow directory meta) or it is recent.
+function ghostBadge(task) {
+  const entry = taskMetaFor(task);
+  if (entry.lastActivity == null) return null;
+  const idleSec = Math.floor(Date.now() / 1000) - entry.lastActivity;
+  if (idleSec <= 15 * 60) return null;
+  const span = document.createElement("span");
+  span.className = "task-card__idle";
+  span.textContent = "(hareketsiz " + Math.floor(idleSec / 60) + "dk)";
+  return span;
+}
+
 // renderTaskUsageLine renders "X tokens · Y tool uses" for subagent tasks
 // once /api/tasks/{id}/meta resolves non-null fields. Returns null (no line)
 // when the task isn't a subagent or the meta hasn't resolved to any data —
@@ -492,6 +526,7 @@ function taskMetaFor(task) {
     entry = {
       endedAt: endedKey,
       tokens: null, toolUses: null,
+      name: null, lastActivity: null,
       agents: null, agentRows: null, truncated: false,
       status: "idle",
     };
@@ -511,6 +546,8 @@ async function fetchTaskMeta(id, entry) {
       const data = await resp.json();
       entry.tokens = typeof data.tokens === "number" ? data.tokens : null;
       entry.toolUses = typeof data.tool_uses === "number" ? data.tool_uses : null;
+      entry.name = typeof data.name === "string" ? data.name : null;
+      entry.lastActivity = typeof data.last_activity_unix === "number" ? data.last_activity_unix : null;
       entry.agents = typeof data.agents === "number" ? data.agents : null;
       entry.agentRows = Array.isArray(data.agent_rows) ? data.agent_rows : null;
       entry.truncated = data.truncated === true;

@@ -74,6 +74,60 @@ func TestTaskMetaEndpointCountsUsageAndToolUses(t *testing.T) {
 	}
 }
 
+func TestTaskMetaEndpointFileNameAndLastActivity(t *testing.T) {
+	// A subagent transcript with a first user prompt (→ name) and timestamped
+	// lines (→ last_activity_unix, the max timestamp).
+	content := `{"type":"user","timestamp":"2026-07-17T12:00:00Z","message":{"role":"user","content":"Research the topic thoroughly"}}
+{"type":"assistant","timestamp":"2026-07-17T12:00:30Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"t","name":"Read","input":{}}],"usage":{"output_tokens":50}}}
+{"type":"assistant","timestamp":"2026-07-17T12:01:10Z","message":{"role":"assistant","content":[{"type":"text","text":"done"}],"usage":{"output_tokens":70}}}
+`
+	outFile := filepath.Join(t.TempDir(), "agent-1.jsonl")
+	if err := os.WriteFile(outFile, []byte(content), 0o644); err != nil {
+		t.Fatalf("write transcript: %v", err)
+	}
+	s := newMetaTestServer(t, outFile)
+	ts := httptest.NewServer(s.routes())
+	defer ts.Close()
+
+	meta, code := getMeta(t, ts, "agent-1")
+	if code != 200 {
+		t.Fatalf("status = %d, want 200", code)
+	}
+	if meta.Name == nil || *meta.Name != "Research the topic thoroughly" {
+		t.Errorf("name = %v, want %q (first user prompt)", meta.Name, "Research the topic thoroughly")
+	}
+	wantUnix := time.Date(2026, 7, 17, 12, 1, 10, 0, time.UTC).Unix()
+	if meta.LastActivityUnix == nil || *meta.LastActivityUnix != wantUnix {
+		t.Errorf("last_activity_unix = %v, want %d (max timestamp)", meta.LastActivityUnix, wantUnix)
+	}
+	if meta.Tokens == nil || *meta.Tokens != 120 {
+		t.Errorf("tokens = %v, want 120", meta.Tokens)
+	}
+}
+
+func TestTaskMetaEndpointFileNoUserOrTimestampYieldsNilNameActivity(t *testing.T) {
+	// subagentTranscriptFixture's user line is a bare "go" (→ name "go") but it
+	// carries no timestamps, so last_activity_unix stays null (null-graceful).
+	outFile := filepath.Join(t.TempDir(), "agent-1.jsonl")
+	if err := os.WriteFile(outFile, []byte(subagentTranscriptFixture), 0o644); err != nil {
+		t.Fatalf("write transcript: %v", err)
+	}
+	s := newMetaTestServer(t, outFile)
+	ts := httptest.NewServer(s.routes())
+	defer ts.Close()
+
+	meta, code := getMeta(t, ts, "agent-1")
+	if code != 200 {
+		t.Fatalf("status = %d, want 200", code)
+	}
+	if meta.Name == nil || *meta.Name != "go" {
+		t.Errorf("name = %v, want %q", meta.Name, "go")
+	}
+	if meta.LastActivityUnix != nil {
+		t.Errorf("last_activity_unix = %v, want nil (no timestamps)", *meta.LastActivityUnix)
+	}
+}
+
 func TestTaskMetaEndpointCorruptFileYieldsNulls(t *testing.T) {
 	outFile := filepath.Join(t.TempDir(), "agent-1.jsonl")
 	if err := os.WriteFile(outFile, []byte("this is not json\nneither is this\n"), 0o644); err != nil {

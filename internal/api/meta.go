@@ -23,11 +23,19 @@ import (
 // output_ref is a workflow transcript directory (a subagent's single .jsonl
 // file omits them).
 type taskMeta struct {
-	Tokens    *int       `json:"tokens"`
-	ToolUses  *int       `json:"tool_uses"`
-	Agents    *int       `json:"agents,omitempty"`
-	AgentRows []agentRow `json:"agent_rows,omitempty"`
-	Truncated bool       `json:"truncated,omitempty"`
+	Tokens *int `json:"tokens"`
+	// Name and LastActivityUnix are derived only for a single subagent file
+	// output_ref (a directory's per-agent breakdown carries names in
+	// agent_rows instead): Name is the first user prompt (sanitized, ≤48
+	// runes), LastActivityUnix the max transcript-line timestamp (Unix
+	// seconds). Both are null-graceful — nil when the file has no user line /
+	// no timestamps.
+	Name             *string    `json:"name,omitempty"`
+	LastActivityUnix *int64     `json:"last_activity_unix,omitempty"`
+	ToolUses         *int       `json:"tool_uses"`
+	Agents           *int       `json:"agents,omitempty"`
+	AgentRows        []agentRow `json:"agent_rows,omitempty"`
+	Truncated        bool       `json:"truncated,omitempty"`
 }
 
 // agentRow is one workflow subagent's usage summary inside a workflow
@@ -296,6 +304,9 @@ func computeTaskMeta(path string) taskMeta {
 	validLines := 0
 	tokens := 0
 	toolUses := 0
+	name := ""
+	var lastTS time.Time
+	haveTS := false
 
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 0, 64*1024), 8*1024*1024)
@@ -313,11 +324,30 @@ func computeTaskMeta(path string) taskMeta {
 			tokens += rec.Message.Usage.OutputTokens
 		}
 		toolUses += countToolUseBlocks(rec.Message.Content)
+		if ts, err := time.Parse(time.RFC3339, rec.Timestamp); err == nil {
+			if !haveTS || ts.After(lastTS) {
+				lastTS = ts
+			}
+			haveTS = true
+		}
+		if name == "" && rec.Type == "user" {
+			if txt := firstUserText(rec.Message.Content); txt != "" {
+				name = sanitizeAgentName(txt)
+			}
+		}
 	}
 	if validLines == 0 {
 		return taskMeta{}
 	}
-	return taskMeta{Tokens: &tokens, ToolUses: &toolUses}
+	meta := taskMeta{Tokens: &tokens, ToolUses: &toolUses}
+	if name != "" {
+		meta.Name = &name
+	}
+	if haveTS {
+		u := lastTS.Unix()
+		meta.LastActivityUnix = &u
+	}
+	return meta
 }
 
 // countToolUseBlocks counts content blocks of type "tool_use" in a message's
