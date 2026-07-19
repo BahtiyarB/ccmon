@@ -60,7 +60,7 @@ func (m Model) renderTaskCentric() string {
 	for _, g := range groups {
 		lines = append(lines, dimStyle.Render(groupHeader(g.session)))
 		for _, e := range g.entries {
-			line := fmt.Sprintf("%s  %-9s %-8s %s", typeGlyph(e.task.Type), taskTypeLabel(e.task.Type), taskElapsed(e.task), taskEntryLine(e))
+			line := fmt.Sprintf("%s  %-9s %-8s %s", typeGlyph(e.task.Type), taskTypeLabel(e.task.Type), taskEntryElapsed(e), taskEntryLine(e))
 			if flat == cursor {
 				line = selectedStyle.Render(line)
 			}
@@ -172,6 +172,34 @@ func taskElapsed(t engine.Task) string {
 	default:
 		return ""
 	}
+}
+
+// taskEntryElapsed renders a task row's elapsed/duration column. A running
+// workflow card whose bound children are all done (nest.Binding.ChildrenDone)
+// freezes its displayed elapsed at (last child EndedAt - card StartedAt)
+// instead of live-ticking: the async Workflow tool call itself has no further
+// completion signal, so a live timer would keep climbing even though nothing
+// is still running. The engine status ("running") is never rewritten — only
+// this display value.
+func taskEntryElapsed(e taskEntry) string {
+	if e.task.Type == event.TaskWorkflow && e.task.Status == engine.TaskRunning && e.childrenDone {
+		if end := lastChildEnd(e.children); !end.IsZero() {
+			return fmtElapsed(end.Sub(e.task.StartedAt))
+		}
+	}
+	return taskElapsed(e.task)
+}
+
+// lastChildEnd returns the latest EndedAt among children, or the zero Time if
+// none have ended.
+func lastChildEnd(children []engine.Task) time.Time {
+	var mx time.Time
+	for _, c := range children {
+		if c.EndedAt.After(mx) {
+			mx = c.EndedAt
+		}
+	}
+	return mx
 }
 
 func fmtElapsed(d time.Duration) string {

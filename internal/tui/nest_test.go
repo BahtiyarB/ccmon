@@ -94,6 +94,45 @@ func TestFinishedWorkflowInheritsDirAndChildrenDone(t *testing.T) {
 	}
 }
 
+// TestRunningWorkflowElapsedFreezesWhenChildrenDone: a workflow card that the
+// engine still reports as running (the async Workflow tool call has no
+// further completion signal) but whose bound children have all finished must
+// display a frozen elapsed (last child EndedAt - card StartedAt) rather than
+// a live-ticking one, since the workflow itself is not actually progressing.
+func TestRunningWorkflowElapsedFreezesWhenChildrenDone(t *testing.T) {
+	base := t.TempDir()
+	wfDir := filepath.Join(base, "workflows", "wf_abc")
+	agent := func(a string) string { return filepath.Join(wfDir, "agent-"+a+".jsonl") }
+	start := time.Date(2026, 7, 17, 12, 0, 0, 0, time.UTC)
+	a1End := start.Add(30 * time.Second)
+	a2End := start.Add(2 * time.Minute) // the later of the two children
+
+	tasks := []engine.Task{
+		{ID: "wf-1", Type: event.TaskWorkflow, Title: "kart-testi-fresh", Status: engine.TaskRunning, StartedAt: start, OutputRef: wfDir},
+		{ID: "a1", Type: event.TaskSubagent, Title: "researcher", Status: engine.TaskCompleted, StartedAt: start, EndedAt: a1End, OutputRef: agent("a1")},
+		{ID: "a2", Type: event.TaskSubagent, Title: "writer", Status: engine.TaskCompleted, StartedAt: start, EndedAt: a2End, OutputRef: agent("a2")},
+	}
+	state := engine.State{Sessions: []engine.Session{{ID: "s0", Title: "sess", Tasks: tasks}}}
+
+	entries := runningEntries(state)
+	wf, ok := entryByID(entries, "wf-1")
+	if !ok {
+		t.Fatal("wf-1 missing from running top-level")
+	}
+	if !wf.childrenDone {
+		t.Fatal("childrenDone = false, want true (both children completed)")
+	}
+	if wf.task.Status != engine.TaskRunning {
+		t.Fatalf("wf status = %q, want running (engine status untouched)", wf.task.Status)
+	}
+
+	got := taskEntryElapsed(wf)
+	want := fmtElapsed(a2End.Sub(start)) // frozen at the LATER child's EndedAt
+	if got != want {
+		t.Errorf("taskEntryElapsed = %q, want %q (frozen at last child EndedAt, not live)", got, want)
+	}
+}
+
 func TestEnterTogglesWorkflowExpansion(t *testing.T) {
 	m := modelWithState(nestWFState(t, engine.TaskRunning, engine.TaskRunning))
 	task, ok := m.currentTask()

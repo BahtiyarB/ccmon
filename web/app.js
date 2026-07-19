@@ -296,7 +296,17 @@ function renderTaskCard(task, session, finished) {
   const dur = document.createElement("span");
   dur.className = "dur";
   dur.dataset.start = String(parseTS(task.started_at));
-  if (finished && !isZeroTS(task.ended_at)) dur.dataset.end = String(parseTS(task.ended_at));
+  if (finished && !isZeroTS(task.ended_at)) {
+    dur.dataset.end = String(parseTS(task.ended_at));
+  } else if (!finished && task.type === "workflow" && task.children_done) {
+    // The engine still reports the card as running (the async Workflow tool
+    // call has no further completion signal), but every bound child has
+    // finished — freeze the display at the last child's end instead of
+    // ticking forever. updateDurations() renders end-start once dataset.end
+    // is set, same as a finished card.
+    const end = lastChildEnd(task.children);
+    if (end !== null) dur.dataset.end = String(end);
+  }
   metaLine.append(dur);
 
   if (finished) {
@@ -592,6 +602,22 @@ function renderTask(t) {
   btn.addEventListener("click", () => openOutput(t));
   li.append(btn);
   return li;
+}
+
+// lastChildEnd returns the latest ended_at timestamp (ms since epoch) among a
+// workflow's bound children, or null if none have ended yet. Used to freeze a
+// running workflow card's elapsed display once children_done (see
+// internal/nest and internal/api/nest.go) even though the task itself is
+// still "running".
+function lastChildEnd(children) {
+  if (!Array.isArray(children)) return null;
+  let max = null;
+  for (const c of children) {
+    if (isZeroTS(c.ended_at)) continue;
+    const t = parseTS(c.ended_at);
+    if (max === null || t > max) max = t;
+  }
+  return max;
 }
 
 function updateDurations() {
