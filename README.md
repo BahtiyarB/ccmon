@@ -103,6 +103,13 @@ Claude Code session. A fixture-driven local run measured 510 ms nudge-path,
   differ.
 - **Read-only, localhost-only:** v1 monitors only (no stop/kill), binds only to
   `127.0.0.1`, and has no auth.
+- **Pre-v1.3 subagent records have no names/badges:** subagent events recorded
+  before v1.3 carry no `output_ref`, so their transcript cannot be located —
+  those tasks get no derived name, token/tool counts, or ghost-idle badge. They
+  are not backfilled and age out naturally under the 7-day spool retention;
+  sessions recorded from v1.3 on are unaffected. Deriving task identity from the
+  hook `tool_use_id` (rather than `output_ref`) would close this gap and is a
+  possible v2 change — documented here, not implemented.
 
 ## Uninstall
 
