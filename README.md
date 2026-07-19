@@ -77,6 +77,17 @@ Claude Code session. A fixture-driven local run measured 510 ms nudge-path,
 311 ms fsnotify-path, and a 191 ms `emit` median (all within target); see
 [docs/smoke-2026-07-17.md](docs/smoke-2026-07-17.md) for the full transcript.
 
+## TUI keyboard shortcuts
+
+| Key | Action |
+|---|---|
+| `↑`/`↓` (or `k`/`j`) | Navigate tasks |
+| `Enter` | Focus / expand |
+| `Tab` | Toggle running ↔ finished list |
+| `s` | Toggle the session-grouped view |
+| `o` | Open the selected task's output in your editor |
+| `q` / `Ctrl+C` | Quit |
+
 ## Known limitations (v1)
 
 - **`Ctrl+B` background gap:** backgrounding a running shell with `Ctrl+B` has
