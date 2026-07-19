@@ -51,6 +51,12 @@ func (s *Store) Append(e event.Event) error {
 // ReadAll reads every day file in filename (chronological) order and returns the
 // decoded events. Corrupt (unparseable) non-empty lines are skipped and counted
 // in skipped rather than failing the whole read.
+//
+// Torn-line semantics: ReadAll is a point-in-time snapshot, so a trailing
+// partial line (a record still being appended, no terminating newline yet) is
+// treated like any other unparseable line — it is SKIPPED and counted. This
+// differs from the live Tailer, which HOLDS BACK a trailing partial line until
+// its newline arrives (see tailer.go drainFile).
 func (s *Store) ReadAll() (events []event.Event, skipped int, err error) {
 	entries, err := os.ReadDir(s.Dir)
 	if err != nil {
@@ -89,7 +95,9 @@ func (s *Store) ReadAll() (events []event.Event, skipped int, err error) {
 }
 
 // Prune removes day files whose date is strictly older than now-olderThan.
-// Files whose name is not a YYYY-MM-DD date are left untouched.
+// Files whose name is not a YYYY-MM-DD date are left untouched. Day files are
+// named from e.TS.UTC(), so now is normalized to UTC before deriving the cutoff
+// to keep the comparison in the same calendar the filenames use.
 func (s *Store) Prune(now time.Time, olderThan time.Duration) error {
 	entries, err := os.ReadDir(s.Dir)
 	if err != nil {
@@ -98,7 +106,7 @@ func (s *Store) Prune(now time.Time, olderThan time.Duration) error {
 		}
 		return fmt.Errorf("read events dir: %w", err)
 	}
-	cutoff := now.Add(-olderThan)
+	cutoff := now.UTC().Add(-olderThan)
 	for _, en := range entries {
 		if en.IsDir() || !strings.HasSuffix(en.Name(), ".jsonl") {
 			continue

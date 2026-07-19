@@ -29,7 +29,9 @@ type Tailer struct {
 // Events returns the live event channel; it is closed when ctx is cancelled.
 func (t *Tailer) Events() <-chan event.Event { return t.events }
 
-// Skipped returns the number of corrupt lines skipped so far.
+// Skipped returns the number of corrupt lines skipped so far, plus any drainFile
+// read errors (open/seek/read failures on a day file), so a spool that cannot be
+// read is visible through the same counter rather than failing silently.
 func (t *Tailer) Skipped() int64 { return atomic.LoadInt64(&t.skipped) }
 
 // Tail replays existing events then watches Dir for new ones. The watcher runs
@@ -108,22 +110,29 @@ func (t *Tailer) replayAll(ctx context.Context) {
 }
 
 // drainFile reads complete lines appended to path since the last read and emits
-// them. A trailing partial line (bytes after the last newline) is left unread so
-// it is re-read once its newline arrives. Returns false only if ctx was
-// cancelled mid-send.
+// them. Returns false only if ctx was cancelled mid-send.
+//
+// Torn-line semantics: a trailing partial line (bytes after the last newline) is
+// left unread and HELD BACK, so it is re-read once its newline arrives — unlike
+// the snapshot ReadAll, which skips a torn trailing line. An open/seek/read
+// failure on the file is counted in Skipped for visibility (see Skipped) rather
+// than dropped silently.
 func (t *Tailer) drainFile(ctx context.Context, path string) bool {
 	name := filepath.Base(path)
 	f, err := os.Open(path)
 	if err != nil {
+		atomic.AddInt64(&t.skipped, 1)
 		return true
 	}
 	defer f.Close()
 	off := t.offsets[name]
 	if _, err := f.Seek(off, io.SeekStart); err != nil {
+		atomic.AddInt64(&t.skipped, 1)
 		return true
 	}
 	data, err := io.ReadAll(f)
 	if err != nil {
+		atomic.AddInt64(&t.skipped, 1)
 		return true
 	}
 	lastNL := bytes.LastIndexByte(data, '\n')
