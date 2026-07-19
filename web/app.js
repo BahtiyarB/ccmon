@@ -41,6 +41,8 @@ const el = {
 const expanded = new Set(); // expanded session ids (inside the Oturumlar sub-list)
 const expandedWorkflows = new Set(); // workflow task ids whose agent breakdown is open
 const taskMetaCache = new Map(); // task id -> { endedAt, tokens, toolUses, agents, agentRows, truncated, status }
+const runningMetaIds = new Set(); // task ids rendered as running this pass (live-meta refresh targets)
+const RUNNING_META_REFRESH_MS = 30000; // live-meta refresh cadence for running cards
 let finishedOpen = false;
 let sessionsOpen = false;
 let openTaskId = null;      // task id whose output is shown
@@ -200,6 +202,9 @@ function renderSessionGroupHeader(session) {
 
 function render(state) {
   lastState = state;
+  // Rebuilt every pass: taskMetaFor re-adds the id of each running card it
+  // resolves, so the 30s sweep only ever refetches cards still on screen.
+  runningMetaIds.clear();
   const sessions = Array.isArray(state.sessions) ? state.sessions : [];
   el.running.replaceChildren();
   el.finished.replaceChildren();
@@ -578,10 +583,22 @@ function taskMetaFor(task) {
     entry.status = "loading";
     fetchTaskMeta(task.id, entry);
   }
+  // A running card's ended_at never changes, so the endedAt-keyed cache above
+  // would freeze its token count at the first fetch. Track it for the 30s sweep
+  // (refreshRunningMeta) so live counts keep advancing.
+  if (task.status === "running") runningMetaIds.add(task.id);
   return entry;
 }
 
 async function fetchTaskMeta(id, entry) {
+  await loadTaskMetaInto(id, entry);
+  render(lastState);
+}
+
+// loadTaskMetaInto fetches /api/tasks/{id}/meta and fills entry in place. It
+// does NOT re-render, so a batched sweep can update many entries and render
+// once (see refreshRunningMeta). Failures leave the prior values untouched.
+async function loadTaskMetaInto(id, entry) {
   try {
     const resp = await fetch("/api/tasks/" + encodeURIComponent(id) + "/meta");
     if (resp.ok) {
@@ -596,7 +613,20 @@ async function fetchTaskMeta(id, entry) {
     }
   } catch (e) { /* ignore — line simply stays hidden */ }
   entry.status = "done";
-  render(lastState);
+}
+
+// refreshRunningMeta re-fetches /meta for every running card currently on
+// screen (a running task's tokens/tool-uses/last-activity keep advancing while
+// ended_at stays empty). One timer sweeps them all and re-renders once — no
+// per-card timer, no fetch storm.
+function refreshRunningMeta() {
+  const fetches = [];
+  for (const id of runningMetaIds) {
+    const entry = taskMetaCache.get(id);
+    if (entry) fetches.push(loadTaskMetaInto(id, entry));
+  }
+  if (fetches.length === 0) return;
+  Promise.allSettled(fetches).then(() => render(lastState));
 }
 
 function renderSession(s) {
@@ -776,3 +806,4 @@ function connect() {
 fetch("/api/state").then((r) => r.json()).then(render).catch(() => {});
 connect();
 setInterval(updateDurations, 1000);
+setInterval(refreshRunningMeta, RUNNING_META_REFRESH_MS);
