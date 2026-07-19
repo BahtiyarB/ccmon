@@ -203,6 +203,40 @@ func buildInstalled(data []byte, binPath string) ([]byte, error) {
 	return encodeTop(top, hooks)
 }
 
+// writeFileAtomic writes data to path atomically: it writes a temp file in the
+// SAME directory (so the final step is a same-volume metadata rename, never a
+// cross-device copy) then renames it over path. A concurrent reader — Claude
+// Code re-reading settings.json — therefore always sees either the old complete
+// file or the new complete file, never a torn one. os.Rename maps to
+// MoveFileEx(MOVEFILE_REPLACE_EXISTING) on Windows, so it replaces an existing
+// target there too; a leftover temp file from a failed write is removed.
+func writeFileAtomic(path string, data []byte, perm os.FileMode) (err error) {
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".ccmon-"+filepath.Base(path)+".*.tmp")
+	if err != nil {
+		return fmt.Errorf("create temp file: %w", err)
+	}
+	tmpName := tmp.Name()
+	defer func() {
+		if err != nil {
+			_ = os.Remove(tmpName) // best-effort cleanup: never leave a partial temp behind
+		}
+	}()
+	if _, err = tmp.Write(data); err != nil {
+		tmp.Close()
+		return fmt.Errorf("write temp file: %w", err)
+	}
+	if err = tmp.Close(); err != nil {
+		return fmt.Errorf("close temp file: %w", err)
+	}
+	if err = os.Chmod(tmpName, perm); err != nil {
+		return fmt.Errorf("chmod temp file: %w", err)
+	}
+	if err = os.Rename(tmpName, path); err != nil {
+		return fmt.Errorf("replace %s: %w", path, err)
+	}
+	return nil
+}
+
 // Install installs ccmon hooks into settingsPath for binPath. It is idempotent
 // (no change → Changed=false, no backup), touches no non-ccmon entries, and on
 // invalid JSON returns an error without modifying the file. On the first change
@@ -233,7 +267,7 @@ func Install(settingsPath, binPath string) (InstallResult, error) {
 			res.BackupPath = bakPath
 		}
 	}
-	if err := os.WriteFile(settingsPath, next, 0o644); err != nil {
+	if err := writeFileAtomic(settingsPath, next, 0o644); err != nil {
 		return InstallResult{}, fmt.Errorf("write settings: %w", err)
 	}
 	return res, nil
@@ -278,7 +312,7 @@ func Uninstall(settingsPath string) (InstallResult, error) {
 	if err != nil {
 		return InstallResult{}, err
 	}
-	if err := os.WriteFile(settingsPath, next, 0o644); err != nil {
+	if err := writeFileAtomic(settingsPath, next, 0o644); err != nil {
 		return InstallResult{}, fmt.Errorf("write settings: %w", err)
 	}
 	return InstallResult{Changed: true}, nil
