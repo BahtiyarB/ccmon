@@ -133,7 +133,7 @@ func (s *Server) computeState(now time.Time) engine.State {
 }
 
 func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	_ = json.NewEncoder(w).Encode(nestState(s.computeState(s.now())))
 }
 

@@ -37,8 +37,8 @@ func TestSSEStateUpdate(t *testing.T) {
 		t.Fatalf("connect sse: %v", err)
 	}
 	defer resp.Body.Close()
-	if ct := resp.Header.Get("Content-Type"); ct != "text/event-stream" {
-		t.Fatalf("content-type = %q, want text/event-stream", ct)
+	if ct := resp.Header.Get("Content-Type"); ct != "text/event-stream; charset=utf-8" {
+		t.Fatalf("content-type = %q, want text/event-stream; charset=utf-8", ct)
 	}
 	reader := bufio.NewReader(resp.Body)
 
