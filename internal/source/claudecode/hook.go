@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -21,6 +22,7 @@ const Harness = "claude-code"
 // losslessly in Event.Raw.
 type hookInput struct {
 	SessionID           string          `json:"session_id"`
+	TranscriptPath      string          `json:"transcript_path"`
 	CWD                 string          `json:"cwd"`
 	HookEventName       string          `json:"hook_event_name"`
 	PromptID            string          `json:"prompt_id"`
@@ -72,11 +74,19 @@ func ParseHookInput(stdin []byte, now time.Time) (event.Event, bool) {
 		base.Kind = event.KindTurnEnded
 	case "SubagentStart":
 		base.Kind = event.KindTaskStarted
+		// Real SubagentStart payloads carry no agent_transcript_path (field-
+		// verified 2026-07-19); derive a regular agent's transcript path from
+		// the session transcript_path so its preview/meta work while running.
+		// An explicit agent_transcript_path, if ever present, still wins.
+		ref := in.AgentTranscriptPath
+		if ref == "" && in.AgentType != "workflow-subagent" {
+			ref = subagentStartRef(in.TranscriptPath, in.AgentID)
+		}
 		base.Task = &event.TaskRef{
 			ID:        in.AgentID,
 			Type:      event.TaskSubagent,
 			Title:     in.AgentType,
-			OutputRef: in.AgentTranscriptPath,
+			OutputRef: ref,
 		}
 	case "SubagentStop":
 		base.Kind = event.KindTaskEnded
@@ -189,15 +199,39 @@ func taskTitle(in hookInput) string {
 	return in.TaskTitle
 }
 
-// bashTitle extracts the Bash command and truncates it to 60 characters.
+// bashTitle returns the Bash card title: the human-readable
+// tool_input.description (what Claude Desktop titles its Background-tasks cards
+// with; field-verified 2026-07-19, see docs/api-verification-notes.md) when
+// present, else the command's first 60 runes (the original behavior). Both are
+// clamped to 60 runes.
 func bashTitle(toolInput json.RawMessage) string {
 	var ti struct {
-		Command string `json:"command"`
+		Command     string `json:"command"`
+		Description string `json:"description"`
 	}
 	if err := json.Unmarshal(toolInput, &ti); err != nil {
 		return ""
 	}
+	if ti.Description != "" {
+		return truncateRunes(ti.Description, 60)
+	}
 	return truncateRunes(ti.Command, 60)
+}
+
+// subagentStartRef derives a regular (non-workflow) subagent's transcript path
+// at SubagentStart time from the session transcript_path and agent_id. Claude
+// Code stores such a transcript at
+// "<session-transcript-without-.jsonl>\subagents\agent-<agent_id>.jsonl"
+// (field-verified on disk 2026-07-19; see docs/api-verification-notes.md).
+// Workflow-subagents live under a wf_<unknown> directory that is not derivable
+// at Start, so the caller skips them. An empty transcript_path or agent_id
+// yields "".
+func subagentStartRef(transcriptPath, agentID string) string {
+	if transcriptPath == "" || agentID == "" {
+		return ""
+	}
+	base := strings.TrimSuffix(transcriptPath, ".jsonl")
+	return filepath.Join(base, "subagents", "agent-"+agentID+".jsonl")
 }
 
 // toolTask builds the TaskRef for a Pre/Post tool-use event. Only the tools

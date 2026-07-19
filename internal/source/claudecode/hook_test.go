@@ -89,9 +89,9 @@ func TestParseHookInput_Golden(t *testing.T) {
 				SessionID: "sess-abc123", Project: `D:\AI\Projects\demo`,
 				Kind: event.KindTaskStarted,
 				Task: &event.TaskRef{
-					ID: "agent-77", Type: event.TaskSubagent,
+					ID: "9f65917d", Type: event.TaskSubagent,
 					Title:     "deep-research",
-					OutputRef: `D:\AI\Projects\demo\.agent-77.jsonl`,
+					OutputRef: `C:\Users\bahtiyar\.claude\projects\demo\subagents\agent-9f65917d.jsonl`,
 				},
 			},
 		},
@@ -102,9 +102,9 @@ func TestParseHookInput_Golden(t *testing.T) {
 				SessionID: "sess-abc123", Project: `D:\AI\Projects\demo`,
 				Kind: event.KindTaskEnded,
 				Task: &event.TaskRef{
-					ID: "agent-77", Type: event.TaskSubagent,
+					ID: "9f65917d", Type: event.TaskSubagent,
 					Title: "deep-research", Status: event.StatusCompleted,
-					OutputRef: `D:\AI\Projects\demo\.agent-77.jsonl`,
+					OutputRef: `C:\Users\bahtiyar\.claude\projects\demo\subagents\agent-9f65917d.jsonl`,
 				},
 			},
 		},
@@ -387,8 +387,10 @@ func TestParseHookInput_ShellTasks(t *testing.T) {
 		if e.Task.Type != event.TaskShell {
 			t.Errorf("Task.Type = %q, want %q", e.Task.Type, event.TaskShell)
 		}
-		if e.Task.Title != "go test ./..." {
-			t.Errorf("Task.Title = %q, want %q", e.Task.Title, "go test ./...")
+		// The human-readable tool_input.description titles the card (Desktop's
+		// card title), not the raw command.
+		if e.Task.Title != "Run the full Go test suite" {
+			t.Errorf("Task.Title = %q, want %q", e.Task.Title, "Run the full Go test suite")
 		}
 	}
 
@@ -419,5 +421,73 @@ func TestParseHookInput_ShellTasks(t *testing.T) {
 	}
 	if !rawObj.ToolInput.RunInBackground {
 		t.Errorf("run_in_background not preserved in Raw")
+	}
+}
+
+// TestParseHookInput_ShellTitleDescriptionFallback pins change A: a Bash card's
+// title is tool_input.description when present, and falls back to the command
+// (first 60 chars) when it is absent.
+func TestParseHookInput_ShellTitleDescriptionFallback(t *testing.T) {
+	now := time.Date(2026, 7, 17, 12, 0, 0, 0, time.UTC)
+
+	// No description: title falls back to the command.
+	noDesc := []byte(`{"session_id":"sess-1","cwd":"c","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"ls -la"}}`)
+	got, ok := ParseHookInput(noDesc, now)
+	if !ok {
+		t.Fatal("ParseHookInput(noDesc) ok=false")
+	}
+	if got.Task.Title != "ls -la" {
+		t.Errorf("Title = %q, want %q (command fallback)", got.Task.Title, "ls -la")
+	}
+
+	// Description present: it wins over the command.
+	withDesc := []byte(`{"session_id":"sess-1","cwd":"c","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"ls -la","description":"List directory contents"}}`)
+	got, ok = ParseHookInput(withDesc, now)
+	if !ok {
+		t.Fatal("ParseHookInput(withDesc) ok=false")
+	}
+	if got.Task.Title != "List directory contents" {
+		t.Errorf("Title = %q, want %q (description wins)", got.Task.Title, "List directory contents")
+	}
+}
+
+// TestParseHookInput_SubagentStartDerivesOutputRef pins change B (parser half):
+// a real SubagentStart carries no agent_transcript_path, so a regular agent's
+// output_ref is derived from the session transcript_path + agent_id; a
+// workflow-subagent (its wf_<id> directory is not derivable at Start) gets no
+// derived ref; and an explicit agent_transcript_path, when present, still wins.
+func TestParseHookInput_SubagentStartDerivesOutputRef(t *testing.T) {
+	now := time.Date(2026, 7, 17, 12, 0, 0, 0, time.UTC)
+
+	regular := []byte(`{"session_id":"s","cwd":"c","transcript_path":"C:\\Users\\x\\.claude\\projects\\p\\sess.jsonl","hook_event_name":"SubagentStart","agent_id":"abcd1234","agent_type":"general-purpose"}`)
+	got, ok := ParseHookInput(regular, now)
+	if !ok {
+		t.Fatal("ParseHookInput(regular) ok=false")
+	}
+	want := `C:\Users\x\.claude\projects\p\sess\subagents\agent-abcd1234.jsonl`
+	if got.Task.OutputRef != want {
+		t.Errorf("OutputRef = %q, want %q (derived at Start)", got.Task.OutputRef, want)
+	}
+
+	// A workflow-subagent's transcript sits under a wf_<unknown> directory that
+	// cannot be derived at Start — no ref until Stop fills it.
+	wfSub := []byte(`{"session_id":"s","cwd":"c","transcript_path":"C:\\Users\\x\\.claude\\projects\\p\\sess.jsonl","hook_event_name":"SubagentStart","agent_id":"abcd1234","agent_type":"workflow-subagent"}`)
+	got, ok = ParseHookInput(wfSub, now)
+	if !ok {
+		t.Fatal("ParseHookInput(wfSub) ok=false")
+	}
+	if got.Task.OutputRef != "" {
+		t.Errorf("workflow-subagent OutputRef = %q, want empty (not derivable at Start)", got.Task.OutputRef)
+	}
+
+	// An explicit agent_transcript_path (should the harness ever send one) wins
+	// over derivation.
+	explicit := []byte(`{"session_id":"s","cwd":"c","transcript_path":"C:\\Users\\x\\.claude\\projects\\p\\sess.jsonl","hook_event_name":"SubagentStart","agent_id":"abcd1234","agent_type":"general-purpose","agent_transcript_path":"C:\\explicit\\path.jsonl"}`)
+	got, ok = ParseHookInput(explicit, now)
+	if !ok {
+		t.Fatal("ParseHookInput(explicit) ok=false")
+	}
+	if got.Task.OutputRef != `C:\explicit\path.jsonl` {
+		t.Errorf("OutputRef = %q, want the explicit agent_transcript_path", got.Task.OutputRef)
 	}
 }
