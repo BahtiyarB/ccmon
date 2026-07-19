@@ -46,9 +46,15 @@ let sessionsOpen = false;
 let openTaskId = null;      // task id whose output is shown
 let lastState = { sessions: [] };
 
-function fmtDur(ms) {
+// fmtDur formats a duration in ms as "Xh Y0m", "Xm Y0s", or "Xs". finished
+// must be true for a finished/frozen duration that will never advance
+// further — only then does a sub-second value render as "<1s". A
+// live-ticking running duration (finished=false) renders sub-second as "0s",
+// matching a real-time clock that starts at zero and counts up, rather than
+// looking already frozen.
+function fmtDur(ms, finished) {
   if (ms < 0) ms = 0;
-  if (ms < 1000) return "<1s";
+  if (finished && ms < 1000) return "<1s";
   const s = Math.floor(ms / 1000);
   const h = Math.floor(s / 3600);
   const m = Math.floor((s % 3600) / 60);
@@ -504,7 +510,7 @@ function renderAgentRow(row) {
   const parts = [];
   if (typeof row.tokens === "number") parts.push(fmtTokens(row.tokens) + " tok");
   if (typeof row.tool_uses === "number") parts.push(row.tool_uses + " tools");
-  if (typeof row.seconds === "number" && row.seconds > 0) parts.push(fmtDur(row.seconds * 1000));
+  if (typeof row.seconds === "number" && row.seconds > 0) parts.push(fmtDur(row.seconds * 1000, true));
   meta.textContent = parts.join(" · ");
   li.append(meta);
 
@@ -602,8 +608,23 @@ function renderSession(s) {
 
   const title = document.createElement("span");
   title.className = "session__title";
-  // Never a bare id as the primary label: title → project leaf → short id.
-  title.textContent = clip(sanitizeTitle(s.title), 48) || projectFolder(s.project) || shortId(s.id);
+  // Never a bare id as the primary label, and never an ambiguous one either:
+  // title (≤48) when present; else the project leaf plus a short id, so two
+  // title-less sessions in the same project stay distinguishable. Mirrors
+  // renderSessionGroupHeader / the TUI's sessionFallbackLabel.
+  const titleText = clip(sanitizeTitle(s.title), 48);
+  if (titleText) {
+    title.textContent = titleText;
+  } else {
+    const leaf = document.createElement("span");
+    leaf.className = "session-group__leaf";
+    leaf.textContent = projectFolder(s.project) || "session";
+    title.append(leaf);
+    const sid = document.createElement("span");
+    sid.className = "session-group__id";
+    sid.textContent = " " + shortId(s.id);
+    title.append(sid);
+  }
   head.append(title);
 
   if (s.project) {
@@ -694,8 +715,9 @@ function updateDurations() {
   for (const d of document.querySelectorAll(".dur")) {
     const start = Number(d.dataset.start) || 0;
     if (start === 0) { d.textContent = ""; continue; }
-    const end = d.dataset.end ? Number(d.dataset.end) : now;
-    d.textContent = fmtDur(end - start);
+    const finished = Boolean(d.dataset.end);
+    const end = finished ? Number(d.dataset.end) : now;
+    d.textContent = fmtDur(end - start, finished);
   }
 }
 

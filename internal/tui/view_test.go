@@ -9,7 +9,9 @@ import (
 )
 
 func TestFmtElapsedSubSecond(t *testing.T) {
-	cases := []struct {
+	// finished=true (a finished/frozen duration that will never advance):
+	// sub-second and negative durations render as "<1s".
+	finishedCases := []struct {
 		d    time.Duration
 		want string
 	}{
@@ -21,9 +23,29 @@ func TestFmtElapsedSubSecond(t *testing.T) {
 		{90 * time.Second, "1m30s"},
 		{2*time.Hour + 3*time.Minute, "2h03m"},
 	}
-	for _, c := range cases {
-		if got := fmtElapsed(c.d); got != c.want {
-			t.Errorf("fmtElapsed(%v) = %q, want %q", c.d, got, c.want)
+	for _, c := range finishedCases {
+		if got := fmtElapsed(c.d, true); got != c.want {
+			t.Errorf("fmtElapsed(%v, true) = %q, want %q", c.d, got, c.want)
+		}
+	}
+
+	// finished=false (a live-ticking running task): sub-second and negative
+	// durations render as "0s", not "<1s" — a freshly started task should
+	// read 0s and tick up, never look already frozen.
+	runningCases := []struct {
+		d    time.Duration
+		want string
+	}{
+		{0, "0s"},
+		{-5 * time.Second, "0s"},
+		{500 * time.Millisecond, "0s"},
+		{999 * time.Millisecond, "0s"},
+		{time.Second, "1s"},
+		{90 * time.Second, "1m30s"},
+	}
+	for _, c := range runningCases {
+		if got := fmtElapsed(c.d, false); got != c.want {
+			t.Errorf("fmtElapsed(%v, false) = %q, want %q", c.d, got, c.want)
 		}
 	}
 }

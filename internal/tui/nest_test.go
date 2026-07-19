@@ -127,7 +127,7 @@ func TestRunningWorkflowElapsedFreezesWhenChildrenDone(t *testing.T) {
 	}
 
 	got := taskEntryElapsed(wf)
-	want := fmtElapsed(a2End.Sub(start)) // frozen at the LATER child's EndedAt
+	want := fmtElapsed(a2End.Sub(start), true) // frozen at the LATER child's EndedAt
 	if got != want {
 		t.Errorf("taskEntryElapsed = %q, want %q (frozen at last child EndedAt, not live)", got, want)
 	}

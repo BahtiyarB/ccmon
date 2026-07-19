@@ -206,9 +206,9 @@ func sanitizeTitle(s string) string {
 func taskElapsed(t engine.Task) string {
 	switch {
 	case t.Status == engine.TaskRunning:
-		return fmtElapsed(time.Since(t.StartedAt))
+		return fmtElapsed(time.Since(t.StartedAt), false)
 	case !t.EndedAt.IsZero():
-		return fmtElapsed(t.EndedAt.Sub(t.StartedAt))
+		return fmtElapsed(t.EndedAt.Sub(t.StartedAt), true)
 	default:
 		return ""
 	}
@@ -224,7 +224,7 @@ func taskElapsed(t engine.Task) string {
 func taskEntryElapsed(e taskEntry) string {
 	if e.task.Type == event.TaskWorkflow && e.task.Status == engine.TaskRunning && e.childrenDone {
 		if end := lastChildEnd(e.children); !end.IsZero() {
-			return fmtElapsed(end.Sub(e.task.StartedAt))
+			return fmtElapsed(end.Sub(e.task.StartedAt), true) // frozen, not live-ticking
 		}
 	}
 	return taskElapsed(e.task)
@@ -242,11 +242,16 @@ func lastChildEnd(children []engine.Task) time.Time {
 	return mx
 }
 
-func fmtElapsed(d time.Duration) string {
+// fmtElapsed formats a duration as "Xh0Ym", "XmY0s", or "Xs". finished must be
+// true for a finished or frozen duration that will never advance further —
+// only then does a sub-second value render as "<1s". A live-ticking running
+// duration (finished=false) renders sub-second as "0s", matching a real-time
+// clock that starts at zero and counts up, rather than looking already frozen.
+func fmtElapsed(d time.Duration, finished bool) string {
 	if d < 0 {
 		d = 0
 	}
-	if d < time.Second {
+	if finished && d < time.Second {
 		return "<1s"
 	}
 	s := int(d.Seconds())
