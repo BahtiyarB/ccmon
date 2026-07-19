@@ -13,16 +13,23 @@ Spec §5.1'deki 12 hook'un hepsi mevcut: `SessionStart`, `SessionEnd`, `UserProm
 ops. `agent_id` / `agent_type` (araç olayı bir subagent içinden geliyorsa).
 
 ### Olay-özel alanlar (parser için birebir adlar)
+Legend (2026-07-19 doküman denetimi düzeltmesi — alan başına üç kategori): **[D]** parser
+(`hookInput` struct'ı) tarafından decode edilir → `Event.Task`/routing'de kullanılır ·
+**[R→]** struct'ta YOK, decode edilmez; downstream kod `Event.Raw`'dan doğrudan okur (örn.
+`prompt`, engine'in `promptText` ile oturum başlığı türetmesinde) · **[R]** struct'ta YOK,
+yalnızca `Event.Raw`'da kayıtlı durur — şu an hiçbir downstream tüketicisi yok (kayıp yok,
+ama okunmuyor).
+
 | Olay | Alanlar |
 |---|---|
-| `SessionStart` | `source` (`startup\|resume\|clear\|compact`), `model`, ops. `session_title` |
-| `UserPromptSubmit` | `prompt` |
-| `Stop` | `last_assistant_message`, ops. `agent_id` |
-| `SubagentStart`/`SubagentStop` | `agent_id`, `agent_type`, `agent_transcript_path` (+Stop'ta `last_assistant_message`) |
-| `TaskCreated`/`TaskCompleted` | `task_id`, `task_subject`, `task_description` — DÜZELTME (2026-07-17 canlı yakalama): resmî doküman `task_title` diyordu, GERÇEK yükler `task_subject` taşıyor; parser subject→title fallback'lı okur. Bu olaylar oturum GÖREV LİSTESİ (todo) öğeleridir |
-| `PreToolUse`/`PostToolUse` | `tool_name`, `tool_input` (+Post'ta `tool_response`). Workflow tool da yakalanır (matcher `Bash\|Workflow`; obje yanıttan `transcriptDir` okunur, `async_launched` kartı açık tutar) |
-| `PostToolUseFailure` | `tool_name`, `tool_input`, `tool_error` — `tool_error` şu an decode edilmez, Raw'da saklanır |
-| `Notification` | `type` (`agent_needs_input`, `agent_completed`, `permission_prompt`, `idle_prompt`, …), `message` |
+| `SessionStart` | `source` [R] (`startup\|resume\|clear\|compact`), `model` [R], ops. `session_title` [R] |
+| `UserPromptSubmit` | `prompt` [R→] |
+| `Stop` | `last_assistant_message` [R], ops. `agent_id` [D] |
+| `SubagentStart`/`SubagentStop` | `agent_id` [D], `agent_type` [D], `agent_transcript_path` [D] (+Stop'ta `last_assistant_message` [R]) |
+| `TaskCreated`/`TaskCompleted` | `task_id` [D], `task_subject` [D], `task_description` [R] — DÜZELTME (2026-07-17 canlı yakalama): resmî doküman `task_title` diyordu, GERÇEK yükler `task_subject` taşıyor; parser subject→title fallback'lı okur ([D], `task_title` de). Bu olaylar oturum GÖREV LİSTESİ (todo) öğeleridir |
+| `PreToolUse`/`PostToolUse` | `tool_name` [D], `tool_input` [D] (+Post'ta `tool_response` [D]). Workflow tool da yakalanır (matcher `Bash\|Workflow`; obje yanıttan `transcriptDir` ve `workflowName` okunur, `async_launched` kartı açık tutar — DÜZELTME (2026-07-19 canlı yakalama): scriptPath'li çağrılarda Post'un `tool_input`'u Pre'de olmayan çözümlenmiş bir `script` alanıyla zenginleşiyor; id hash'i artık `tool_input.scriptPath` varsa yalnız onu kullanır, bkz. hook.go `workflowHashInput`) |
+| `PostToolUseFailure` | `tool_name` [D], `tool_input` [D], `tool_error` [R] — `tool_error` şu an decode edilmez, Raw'da saklanır |
+| `Notification` | `type` [R] (`agent_needs_input`, `agent_completed`, `permission_prompt`, `idle_prompt`, …), `message` [R] |
 
 ### Tasarımı etkileyen keşifler → uygulanacak düzeltmeler
 1. **`"async": true` desteği var** (command hook alanı). ccmon hook girişleri `async: true` +
