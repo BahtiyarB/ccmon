@@ -114,6 +114,7 @@ body { margin: 0; font-family: var(--sans); background: var(--bg); color: var(--
   color: inherit; cursor: pointer; font: inherit;
 }
 .task:last-child { border-bottom: none; }
+.task--child { padding-left: 2.8rem; } /* folded workflow child, indented under its workflow row */
 .task:hover { background: var(--panel-2); }
 .task__icon { font-family: var(--mono); color: var(--muted); width: 1.4rem; flex: none; text-align: center; }
 .task__title { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .85rem; }

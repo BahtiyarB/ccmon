@@ -698,16 +698,26 @@ function renderSession(s) {
   if (expanded.has(s.id) && Array.isArray(s.tasks) && s.tasks.length > 0) {
     const list = document.createElement("ul");
     list.className = "tasks";
-    for (const t of s.tasks) list.append(renderTask(t));
+    for (const t of s.tasks) {
+      list.append(renderTask(t));
+      // The nested state folds workflow-subagent children out of the top-level
+      // task list (they ride on the workflow's `children`). Surface them again
+      // in the Oturumlar view as indented, read-only rows so the session's
+      // agents are not silently missing here. Each child row keeps the same
+      // click-to-open-output behavior as any other task row.
+      if (t.type === "workflow" && Array.isArray(t.children)) {
+        for (const child of t.children) list.append(renderTask(child, true));
+      }
+    }
     card.append(list);
   }
   return card;
 }
 
-function renderTask(t) {
+function renderTask(t, indented) {
   const li = document.createElement("li");
   const btn = document.createElement("button");
-  btn.className = "task";
+  btn.className = indented ? "task task--child" : "task";
   btn.type = "button";
 
   const icon = document.createElement("span");
