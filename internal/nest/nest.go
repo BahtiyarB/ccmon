@@ -112,18 +112,29 @@ func Session(tasks []engine.Task) Binding {
 	return b
 }
 
-// normDir cleans a directory path and, on Windows, lowercases it so transcript
-// paths that differ only in case still compare equal.
-func normDir(p string) string {
-	c := filepath.Clean(p)
+// foldPath lowercases s on Windows, where transcript paths are
+// case-insensitive, and leaves it unchanged on case-sensitive filesystems.
+// normDir and isWorkflowDir share it so a path's case sensitivity is judged the
+// same way whether comparing two full directories or testing the wf_<id>
+// segment — a directory that does not match as a parent must not spuriously
+// match as a workflow dir, and vice versa.
+func foldPath(s string) string {
 	if runtime.GOOS == "windows" {
-		return strings.ToLower(c)
+		return strings.ToLower(s)
 	}
-	return c
+	return s
+}
+
+// normDir cleans a directory path and folds its case (Windows only) so
+// transcript paths that differ only in case still compare equal.
+func normDir(p string) string {
+	return foldPath(filepath.Clean(p))
 }
 
 // isWorkflowDir reports whether dir's final segment is a workflow run directory
-// (wf_<id>).
+// (wf_<id>). The segment is case-folded exactly as normDir folds full paths
+// (Windows only), so the "wf_" test uses the same case sensitivity that binds a
+// child to its parent directory.
 func isWorkflowDir(dir string) bool {
-	return strings.HasPrefix(strings.ToLower(filepath.Base(dir)), "wf_")
+	return strings.HasPrefix(foldPath(filepath.Base(dir)), "wf_")
 }
