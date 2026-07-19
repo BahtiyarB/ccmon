@@ -99,6 +99,38 @@ func TestStateEndpoint(t *testing.T) {
 	}
 }
 
+func TestHostHeaderAllowlist(t *testing.T) {
+	s := newTestServer(t,
+		event.Event{V: 1, TS: testNow.Add(-time.Minute), Harness: "claude-code", SessionID: "sess-1", Project: "proj-a", Kind: event.KindSessionStarted},
+	)
+	s.now = func() time.Time { return testNow }
+	h := s.routes()
+
+	cases := []struct {
+		name string
+		host string
+		want int
+	}{
+		{"loopback ip with port", "127.0.0.1:8787", http.StatusOK},
+		{"localhost with port", "localhost:8787", http.StatusOK},
+		{"loopback ip no port", "127.0.0.1", http.StatusOK},
+		{"rebinding attacker host", "attacker.example", http.StatusForbidden},
+		{"attacker host with port", "attacker.example:8787", http.StatusForbidden},
+		{"empty host", "", http.StatusForbidden},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/api/state", nil)
+			req.Host = tc.host
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			if rec.Code != tc.want {
+				t.Fatalf("Host %q -> status %d, want %d", tc.host, rec.Code, tc.want)
+			}
+		})
+	}
+}
+
 func TestTaskOutputEndpoint(t *testing.T) {
 	outFile := filepath.Join(t.TempDir(), "t1.output")
 	if err := os.WriteFile(outFile, []byte("line1\nline2\nline3\n"), 0o644); err != nil {

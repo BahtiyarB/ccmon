@@ -68,7 +68,33 @@ func (s *Server) routes() http.Handler {
 	// Embedded web panel (issue 007). Registered last so /api/* patterns,
 	// which are more specific, always win.
 	mux.Handle("GET /", web.Handler())
-	return mux
+	return hostGuard(mux)
+}
+
+// hostGuard rejects any request whose Host header is not the loopback interface
+// (see allowedHost) with 403 before it reaches the mux. The listener already
+// binds 127.0.0.1 only, but a browser tricked into requesting a rebinding
+// attacker's domain that resolves to 127.0.0.1 would still connect; refusing a
+// foreign Host closes that DNS-rebinding hole, since the API serves local file
+// bytes.
+func hostGuard(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !allowedHost(r.Host) {
+			http.Error(w, "forbidden host", http.StatusForbidden)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// allowedHost reports whether host names the loopback interface — 127.0.0.1 or
+// localhost, with or without a port. Any other Host is rejected.
+func allowedHost(host string) bool {
+	h := host
+	if hostname, _, err := net.SplitHostPort(host); err == nil {
+		h = hostname
+	}
+	return h == "127.0.0.1" || h == "localhost"
 }
 
 // computeState derives the full state on demand from the spool plus any
