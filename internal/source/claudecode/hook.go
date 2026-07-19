@@ -114,11 +114,24 @@ func ParseHookInput(stdin []byte, now time.Time) (event.Event, bool) {
 		if !ok {
 			return event.Event{}, false
 		}
-		base.Kind = event.KindTaskEnded
-		task.Status = event.StatusCompleted
 		if task.Type == event.TaskWorkflow {
 			task.OutputRef = workflowOutputRef(in.ToolResponse)
+			if workflowAsyncLaunch(in.ToolResponse) {
+				// The Workflow tool returned an async handle for a
+				// still-running background run (see
+				// docs/api-verification-notes.md): re-emit task_started for
+				// the same task id instead of ending it. The engine's
+				// task_started handling both keeps the task running and
+				// (since OutputRef is now non-empty) fills in the
+				// transcriptDir output_ref — task_ended would wrongly mark
+				// the card finished within milliseconds of it starting.
+				base.Kind = event.KindTaskStarted
+				base.Task = task
+				return base, true
+			}
 		}
+		base.Kind = event.KindTaskEnded
+		task.Status = event.StatusCompleted
 		base.Task = task
 	case "PostToolUseFailure":
 		task, ok := toolTask(in)
@@ -223,17 +236,57 @@ func workflowTitle(toolInput json.RawMessage) string {
 	return "workflow"
 }
 
-// transcriptDirRe captures the workflow transcript directory that
-// PostToolUse(Workflow).tool_response announces on its own line.
+// transcriptDirRe captures the workflow transcript directory that a
+// synchronous/failed PostToolUse(Workflow).tool_response announces on its own
+// text line (the fallback path; see workflowOutputRef).
 var transcriptDirRe = regexp.MustCompile(`Transcript dir:\s*(.+)`)
 
-// workflowOutputRef extracts the "Transcript dir: <path>" line from a
-// PostToolUse(Workflow) tool_response and returns the path (the workflow's
-// output bridge). tool_response is usually a JSON string; if it is a JSON
-// object the raw bytes are searched as a fallback. Empty when no line matches.
+// workflowResponse is the real captured object shape PostToolUse(Workflow)
+// returns when the Workflow tool starts a background run and returns an async
+// handle immediately, rather than the finished/failed result (2026-07-17 live
+// test; see docs/api-verification-notes.md). Decoding also doubles as the
+// object-vs-string discriminator: a plain-string tool_response fails to
+// unmarshal into this struct.
+type workflowResponse struct {
+	Status        string `json:"status"`
+	TranscriptDir string `json:"transcriptDir"`
+}
+
+// decodeWorkflowResponse decodes toolResponse as a workflowResponse object,
+// returning ok=false (never an error) for non-object shapes such as a plain
+// JSON string or an absent value.
+func decodeWorkflowResponse(toolResponse json.RawMessage) (workflowResponse, bool) {
+	var r workflowResponse
+	if len(toolResponse) == 0 {
+		return r, false
+	}
+	if err := json.Unmarshal(toolResponse, &r); err != nil {
+		return workflowResponse{}, false
+	}
+	return r, true
+}
+
+// workflowAsyncLaunch reports whether a PostToolUse(Workflow) tool_response
+// object signals the Workflow tool returned an async handle for a
+// still-running background run (status "async_launched"), as opposed to a
+// finished/failed result.
+func workflowAsyncLaunch(toolResponse json.RawMessage) bool {
+	r, ok := decodeWorkflowResponse(toolResponse)
+	return ok && r.Status == "async_launched"
+}
+
+// workflowOutputRef extracts a PostToolUse/PostToolUseFailure(Workflow)
+// tool_response's transcript-directory output_ref (the workflow's output
+// bridge). An object response (the real async-launch shape) is read via its
+// transcriptDir field; anything else falls back to scanning for the
+// "Transcript dir: <path>" text line a synchronous/failure tool_response
+// carries as a JSON string. Empty when neither yields a path.
 func workflowOutputRef(toolResponse json.RawMessage) string {
 	if len(toolResponse) == 0 {
 		return ""
+	}
+	if r, ok := decodeWorkflowResponse(toolResponse); ok && r.TranscriptDir != "" {
+		return strings.TrimSpace(r.TranscriptDir)
 	}
 	text := string(toolResponse)
 	var s string

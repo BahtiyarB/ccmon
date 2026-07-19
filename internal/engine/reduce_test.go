@@ -267,6 +267,38 @@ func TestReduce_TaskRestart(t *testing.T) {
 	}
 }
 
+// TestReduce_WorkflowAsyncLaunchKeepsRunning pins the mechanism the v1.2.2
+// PostToolUse(Workflow) async-launch fix relies on: re-emitting task_started
+// (same task id) for an already-running task keeps it running and fills in
+// output_ref, unlike task_ended which would mark it finished. See
+// internal/source/claudecode/hook.go workflowAsyncLaunch and
+// docs/api-verification-notes.md.
+func TestReduce_WorkflowAsyncLaunchKeepsRunning(t *testing.T) {
+	sid := "s1"
+	pre := taskStartEv(at(1*time.Second), sid, "wf-1", event.TaskWorkflow, "deep-research-tiered")
+	post := taskStartEv(at(1*time.Second+2*time.Millisecond), sid, "wf-1", event.TaskWorkflow, "deep-research-tiered")
+	post.Task.OutputRef = `C:\wf\wf_b3f02d8f-afb`
+	evts := []event.Event{
+		ev(at(0), sid, event.KindSessionStarted),
+		pre,
+		post,
+	}
+	s := Reduce(evts, at(1*time.Minute)).Sessions[0]
+	if len(s.Tasks) != 1 {
+		t.Fatalf("expected 1 task (same id), got %d", len(s.Tasks))
+	}
+	task := s.Tasks[0]
+	if task.Status != TaskRunning {
+		t.Errorf("Status = %q, want %q (async_launched must not end the task)", task.Status, TaskRunning)
+	}
+	if !task.EndedAt.IsZero() {
+		t.Errorf("EndedAt = %v, want zero (task is still running)", task.EndedAt)
+	}
+	if task.OutputRef != `C:\wf\wf_b3f02d8f-afb` {
+		t.Errorf("OutputRef = %q, want %q (transcriptDir picked up via task_started)", task.OutputRef, `C:\wf\wf_b3f02d8f-afb`)
+	}
+}
+
 func TestReduce_UnknownEventsIgnored(t *testing.T) {
 	sid := "s1"
 	// An event with an unrecognized kind must not create or mutate a session.

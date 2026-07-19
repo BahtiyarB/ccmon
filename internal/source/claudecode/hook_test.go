@@ -279,6 +279,28 @@ func TestParseHookInput_WorkflowTasks(t *testing.T) {
 	if !isHex12(pre.Task.ID) {
 		t.Errorf("workflow Task.ID = %q, want 12 lowercase hex chars", pre.Task.ID)
 	}
+
+	// PostToolUse(Workflow) with a real captured async-launch tool_response
+	// (a JSON object, status "async_launched"): the Workflow tool returned an
+	// async handle immediately, so the card must stay running (task_started,
+	// not task_ended) while still picking up the transcriptDir output_ref.
+	async, ok := ParseHookInput(readFixture(t, "post_tool_use_workflow_async.json"), now)
+	if !ok {
+		t.Fatal("post_tool_use_workflow_async ok=false")
+	}
+	if async.Kind != event.KindTaskStarted {
+		t.Errorf("async.Kind = %q, want %q (async_launched keeps the card running)", async.Kind, event.KindTaskStarted)
+	}
+	if async.Task.Status != "" {
+		t.Errorf("async.Task.Status = %q, want empty (status is only set on task_ended)", async.Task.Status)
+	}
+	wantAsyncDir := `C:\Users\bahtiyar\.claude\projects\demo\subagents\workflows\wf_b3f02d8f-afb`
+	if async.Task.OutputRef != wantAsyncDir {
+		t.Errorf("async.Task.OutputRef = %q, want %q (transcriptDir field, not text-regex)", async.Task.OutputRef, wantAsyncDir)
+	}
+	if async.Task.ID != pre.Task.ID {
+		t.Errorf("async.Task.ID = %q, want %q (same tool call as pre)", async.Task.ID, pre.Task.ID)
+	}
 }
 
 func TestParseHookInput_ShellTasks(t *testing.T) {
