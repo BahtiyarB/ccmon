@@ -48,6 +48,7 @@ let lastState = { sessions: [] };
 
 function fmtDur(ms) {
   if (ms < 0) ms = 0;
+  if (ms < 1000) return "<1s";
   const s = Math.floor(ms / 1000);
   const h = Math.floor(s / 3600);
   const m = Math.floor((s % 3600) / 60);
@@ -102,6 +103,22 @@ function projectFolder(project) {
   return parts[parts.length - 1] || project;
 }
 
+// clip returns the first n code points of s (rune-safe, so multi-byte titles
+// are not split mid-character).
+function clip(s, n) {
+  if (!s) return "";
+  const r = Array.from(s);
+  return r.length > n ? r.slice(0, n).join("") : s;
+}
+
+// shortId returns the first 8 code points of a session id — a compact stand-in
+// for the full ~17-char id used when a session has no title.
+function shortId(id) {
+  if (!id) return "";
+  const r = Array.from(id);
+  return r.length > 8 ? r.slice(0, 8).join("") : id;
+}
+
 // System-generated prompts ("<task-notification>…", "<command-message>…") make
 // ugly fallback titles; strip tag-like tokens for display only (data untouched).
 function sanitizeTitle(s) {
@@ -150,14 +167,28 @@ function groupBySession(pairs, tsOf) {
   return groups;
 }
 
-// renderSessionGroupHeader renders a "▾ <session title> · <project leaf>" row
-// above a session's task cards. Not interactive — a label, not a toggle.
+// renderSessionGroupHeader renders a "▾ <session title ≤48> · <project leaf>"
+// row above a session's task cards. Not interactive — a label, not a toggle.
+// A title-less session never shows a bare id: it falls back to the project leaf
+// (bold) plus a short id (dim).
 function renderSessionGroupHeader(session) {
   const h = document.createElement("p");
   h.className = "session-group";
-  const title = sanitizeTitle(session.title) || session.id;
+  const title = clip(sanitizeTitle(session.title), 48);
   const proj = projectFolder(session.project);
-  h.textContent = "▾ " + title + (proj ? " · " + proj : "");
+  if (title) {
+    h.textContent = "▾ " + title + (proj ? " · " + proj : "");
+    return h;
+  }
+  h.append(document.createTextNode("▾ "));
+  const leaf = document.createElement("span");
+  leaf.className = "session-group__leaf";
+  leaf.textContent = proj || "session";
+  h.append(leaf);
+  const sid = document.createElement("span");
+  sid.className = "session-group__id";
+  sid.textContent = " " + shortId(session.id);
+  h.append(sid);
   return h;
 }
 
@@ -571,7 +602,8 @@ function renderSession(s) {
 
   const title = document.createElement("span");
   title.className = "session__title";
-  title.textContent = sanitizeTitle(s.title) || s.id;
+  // Never a bare id as the primary label: title → project leaf → short id.
+  title.textContent = clip(sanitizeTitle(s.title), 48) || projectFolder(s.project) || shortId(s.id);
   head.append(title);
 
   if (s.project) {

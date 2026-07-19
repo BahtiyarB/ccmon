@@ -81,17 +81,57 @@ func (m Model) renderTaskCentric() string {
 	return columnStyle.Render(strings.Join(lines, "\n"))
 }
 
-// groupHeader renders a session group's header row: "▾ <sanitized title> ·
-// <project leaf>".
+// groupHeader renders a session group's header row: "▾ <sanitized title ≤48> ·
+// <project leaf>". A session with no usable title never surfaces a bare id as
+// its label — it falls back to the project leaf plus a short id
+// (sessionFallbackLabel).
 func groupHeader(s engine.Session) string {
-	title := sanitizeTitle(s.Title)
-	if title == "" {
-		title = s.ID
+	if title := clipRunes(sanitizeTitle(s.Title), 48); title != "" {
+		if leaf := projectLeaf(s.Project); leaf != "" {
+			return "▾ " + title + " · " + leaf
+		}
+		return "▾ " + title
 	}
-	if leaf := projectLeaf(s.Project); leaf != "" {
-		return "▾ " + title + " · " + leaf
+	return "▾ " + sessionFallbackLabel(s)
+}
+
+// sessionPrimaryLabel is a session's compact display label: its sanitized title
+// (clamped to 48 runes) when present, else the project-leaf + short-id fallback.
+func sessionPrimaryLabel(s engine.Session) string {
+	if title := clipRunes(sanitizeTitle(s.Title), 48); title != "" {
+		return title
 	}
-	return "▾ " + title
+	return sessionFallbackLabel(s)
+}
+
+// sessionFallbackLabel labels a title-less session as "<project leaf> <short
+// id>" (or "session <short id>" when there is no project) so a bare 17-char
+// session id is never shown as the primary label.
+func sessionFallbackLabel(s engine.Session) string {
+	leaf := projectLeaf(s.Project)
+	if leaf == "" {
+		leaf = "session"
+	}
+	return leaf + " " + shortID(s.ID)
+}
+
+// shortID returns the first 8 runes of a session id (a compact, non-ambiguous
+// stand-in for the full ~17-char id).
+func shortID(id string) string {
+	r := []rune(id)
+	if len(r) > 8 {
+		return string(r[:8])
+	}
+	return id
+}
+
+// clipRunes returns the first n runes of s.
+func clipRunes(s string, n int) string {
+	r := []rune(s)
+	if len(r) > n {
+		return string(r[:n])
+	}
+	return s
 }
 
 // projectLeaf returns the final path segment of a project path (its folder
@@ -206,6 +246,9 @@ func fmtElapsed(d time.Duration) string {
 	if d < 0 {
 		d = 0
 	}
+	if d < time.Second {
+		return "<1s"
+	}
 	s := int(d.Seconds())
 	h := s / 3600
 	m := (s % 3600) / 60
@@ -240,10 +283,7 @@ func taskTypeLabel(t event.TaskType) string {
 func (m Model) renderSessions() string {
 	lines := []string{titleStyle.Render("Sessions")}
 	for i, s := range m.state.Sessions {
-		label := s.Title
-		if label == "" {
-			label = s.ID
-		}
+		label := sessionPrimaryLabel(s)
 		line := fmt.Sprintf("%s  %-14s %s", statusGlyph(s.Status), sessionStatusLabel(s.Status), label)
 		if i == m.selectedSession {
 			line = selectedStyle.Render(line)

@@ -79,6 +79,8 @@ body { margin: 0; font-family: var(--sans); background: var(--bg); color: var(--
 .finished__clear:hover { color: var(--text); border-color: var(--muted); }
 .session-group { margin: .6rem 0 .35rem; font-size: .78rem; font-weight: 600; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .session-group:first-child { margin-top: 0; }
+.session-group__leaf { font-weight: 700; }
+.session-group__id { font-weight: 400; opacity: .6; }
 .task-card { border: 1px solid var(--border); border-radius: 8px; background: var(--panel); margin-bottom: .5rem; padding: .6rem .8rem; }
 .task-card__title { margin: 0 0 .2rem; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .task-card__meta-line { margin: 0; display: flex; align-items: center; gap: .6rem; font-size: .78rem; color: var(--muted); }
