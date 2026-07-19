@@ -491,3 +491,50 @@ func TestParseHookInput_SubagentStartDerivesOutputRef(t *testing.T) {
 		t.Errorf("OutputRef = %q, want the explicit agent_transcript_path", got.Task.OutputRef)
 	}
 }
+
+// TestSubagentStartRef pins subagentStartRef's separator-preserving,
+// platform-independent derivation directly: transcript_path describes the
+// monitored machine, not the runner, so a Windows-style path must derive with
+// "\" and a POSIX-style path must derive with "/" regardless of GOOS (see the
+// hook.go doc comment on subagentStartRef).
+func TestSubagentStartRef(t *testing.T) {
+	tests := []struct {
+		name           string
+		transcriptPath string
+		agentID        string
+		want           string
+	}{
+		{
+			name:           "windows-style path",
+			transcriptPath: `C:\Users\x\.claude\projects\p\sess.jsonl`,
+			agentID:        "abcd1234",
+			want:           `C:\Users\x\.claude\projects\p\sess\subagents\agent-abcd1234.jsonl`,
+		},
+		{
+			name:           "posix-style path",
+			transcriptPath: "/home/x/.claude/projects/p/sess.jsonl",
+			agentID:        "abcd1234",
+			want:           "/home/x/.claude/projects/p/sess/subagents/agent-abcd1234.jsonl",
+		},
+		{
+			name:           "empty transcript_path",
+			transcriptPath: "",
+			agentID:        "abcd1234",
+			want:           "",
+		},
+		{
+			name:           "empty agent_id",
+			transcriptPath: `C:\Users\x\sess.jsonl`,
+			agentID:        "",
+			want:           "",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := subagentStartRef(tc.transcriptPath, tc.agentID)
+			if got != tc.want {
+				t.Errorf("subagentStartRef(%q, %q) = %q, want %q", tc.transcriptPath, tc.agentID, got, tc.want)
+			}
+		})
+	}
+}

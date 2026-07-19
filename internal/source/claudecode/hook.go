@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -226,12 +225,23 @@ func bashTitle(toolInput json.RawMessage) string {
 // Workflow-subagents live under a wf_<unknown> directory that is not derivable
 // at Start, so the caller skips them. An empty transcript_path or agent_id
 // yields "".
+//
+// transcript_path describes the monitored machine, not the machine running
+// this code, so path/filepath (which assumes the host OS's separator) cannot
+// be used here: on a Linux runner it would fail to split a Windows-style
+// path. Instead the separator is detected as the last of "/" or "\" found in
+// transcript_path (defaulting to "/" when neither appears) and reused
+// verbatim to join the derived components.
 func subagentStartRef(transcriptPath, agentID string) string {
 	if transcriptPath == "" || agentID == "" {
 		return ""
 	}
+	sep := "/"
+	if i := strings.LastIndexAny(transcriptPath, `/\`); i >= 0 {
+		sep = string(transcriptPath[i])
+	}
 	base := strings.TrimSuffix(transcriptPath, ".jsonl")
-	return filepath.Join(base, "subagents", "agent-"+agentID+".jsonl")
+	return base + sep + "subagents" + sep + "agent-" + agentID + ".jsonl"
 }
 
 // toolTask builds the TaskRef for a Pre/Post tool-use event. Only the tools
