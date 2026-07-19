@@ -301,6 +301,57 @@ func TestParseHookInput_WorkflowTasks(t *testing.T) {
 	if async.Task.ID != pre.Task.ID {
 		t.Errorf("async.Task.ID = %q, want %q (same tool call as pre)", async.Task.ID, pre.Task.ID)
 	}
+	// The fixture's tool_response.workflowName ("ccmon-doc-denetimi") deliberately
+	// differs from tool_input.script's meta name ("deep-research-tiered"): the
+	// async re-emit's title must prefer tool_response.workflowName (the tool's
+	// real run name, filled in only once the run actually starts) over the
+	// tool_input-derived name Pre had to guess with.
+	if async.Task.Title != "ccmon-doc-denetimi" {
+		t.Errorf("async.Task.Title = %q, want %q (tool_response.workflowName wins over tool_input.script name)", async.Task.Title, "ccmon-doc-denetimi")
+	}
+}
+
+// TestParseHookInput_WorkflowScriptPathIDAndTitle pins the fix for a
+// field-verified bug (2026-07-19 live run): for a scriptPath-invoked
+// Workflow call, Claude Code enriches PostToolUse.tool_input with a resolved
+// "script" field that PreToolUse never carries (see
+// docs/api-verification-notes.md), which used to make the Pre and the
+// async-launch Post/re-emit hash to two different task ids (duplicate card,
+// unbound children). Both must now derive the same id, and Pre's title
+// should fall back to the scriptPath basename (stripped of its trailing
+// "-wf_<runID>" and extension) rather than the bare "workflow" literal.
+func TestParseHookInput_WorkflowScriptPathIDAndTitle(t *testing.T) {
+	now := time.Date(2026, 7, 17, 12, 0, 0, 0, time.UTC)
+
+	pre, ok := ParseHookInput(readFixture(t, "pre_tool_use_workflow_scriptpath.json"), now)
+	if !ok {
+		t.Fatal("pre_tool_use_workflow_scriptpath ok=false")
+	}
+	if pre.Task.Title != "ccmon-doc-denetimi" {
+		t.Errorf("pre title = %q, want %q (scriptPath basename fallback)", pre.Task.Title, "ccmon-doc-denetimi")
+	}
+
+	async, ok := ParseHookInput(readFixture(t, "post_tool_use_workflow_scriptpath_async.json"), now)
+	if !ok {
+		t.Fatal("post_tool_use_workflow_scriptpath_async ok=false")
+	}
+	if async.Kind != event.KindTaskStarted {
+		t.Errorf("async.Kind = %q, want %q (async_launched keeps the card running)", async.Kind, event.KindTaskStarted)
+	}
+	if async.Task.Title != "ccmon-doc-denetimi" {
+		t.Errorf("async title = %q, want %q (script meta name)", async.Task.Title, "ccmon-doc-denetimi")
+	}
+	wantDir := `C:\Users\bahtiyar\.claude\projects\demo\subagents\workflows\wf_ebd40ccb-2f4`
+	if async.Task.OutputRef != wantDir {
+		t.Errorf("async output_ref = %q, want %q", async.Task.OutputRef, wantDir)
+	}
+
+	if pre.Task.ID != async.Task.ID {
+		t.Errorf("workflow task IDs diverge across the tool_input enrichment: pre=%q async=%q, want equal", pre.Task.ID, async.Task.ID)
+	}
+	if !isHex12(pre.Task.ID) {
+		t.Errorf("Task.ID = %q, want 12 lowercase hex chars", pre.Task.ID)
+	}
 }
 
 func TestParseHookInput_ShellTasks(t *testing.T) {

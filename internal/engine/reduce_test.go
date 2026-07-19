@@ -505,3 +505,49 @@ func TestReduce_TaskEndedOutputRef(t *testing.T) {
 		}
 	})
 }
+
+// TestReduce_TaskStartedTitleUpgrade pins the title-fill rule a repeated
+// task_started applies to an existing task (mirrors TestReduce_
+// TaskEndedOutputRef's output_ref rule): PostToolUse(Workflow)'s
+// async-launch re-emit carries a better title (tool_input.script's meta
+// name) than PreToolUse's fallback for scriptPath-invoked runs (see
+// docs/api-verification-notes.md and hook.go's workflowTitle) — the second
+// task_started for the same id must upgrade the title, and a re-emit with no
+// title must never clear an existing one.
+func TestReduce_TaskStartedTitleUpgrade(t *testing.T) {
+	t.Run("fill/upgrade: a non-empty title on a repeated task_started replaces the existing one", func(t *testing.T) {
+		sid := "s1"
+		started := taskStartEv(at(1*time.Second), sid, "w1", event.TaskWorkflow, "workflow")
+		restarted := taskStartEv(at(1*time.Second+2*time.Millisecond), sid, "w1", event.TaskWorkflow, "ccmon-doc-denetimi")
+		evts := []event.Event{
+			ev(at(0), sid, event.KindSessionStarted),
+			started,
+			restarted,
+		}
+		s := Reduce(evts, at(1*time.Second)).Sessions[0]
+		if len(s.Tasks) != 1 {
+			t.Fatalf("expected 1 task (same id), got %d", len(s.Tasks))
+		}
+		if s.Tasks[0].Title != "ccmon-doc-denetimi" {
+			t.Errorf("Title = %q, want %q", s.Tasks[0].Title, "ccmon-doc-denetimi")
+		}
+	})
+
+	t.Run("no-clobber: an empty title on a repeated task_started does not erase the existing one", func(t *testing.T) {
+		sid := "s1"
+		started := taskStartEv(at(1*time.Second), sid, "w1", event.TaskWorkflow, "ccmon-doc-denetimi")
+		restarted := taskStartEv(at(1*time.Second+2*time.Millisecond), sid, "w1", event.TaskWorkflow, "")
+		evts := []event.Event{
+			ev(at(0), sid, event.KindSessionStarted),
+			started,
+			restarted,
+		}
+		s := Reduce(evts, at(1*time.Second)).Sessions[0]
+		if len(s.Tasks) != 1 {
+			t.Fatalf("expected 1 task (same id), got %d", len(s.Tasks))
+		}
+		if s.Tasks[0].Title != "ccmon-doc-denetimi" {
+			t.Errorf("Title = %q, want %q (must not be cleared)", s.Tasks[0].Title, "ccmon-doc-denetimi")
+		}
+	})
+}

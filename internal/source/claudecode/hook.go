@@ -125,6 +125,15 @@ func ParseHookInput(stdin []byte, now time.Time) (event.Event, bool) {
 				// (since OutputRef is now non-empty) fills in the
 				// transcriptDir output_ref — task_ended would wrongly mark
 				// the card finished within milliseconds of it starting.
+				if name := workflowResponseName(in.ToolResponse); name != "" {
+					// tool_response.workflowName is the tool's real run
+					// name, filled in only once the run actually starts —
+					// a better title than Pre's tool_input-derived guess
+					// (e.g. the bare "workflow" fallback for scriptPath-
+					// invoked calls). The engine's task_started handling
+					// upgrades the existing task's title to this value.
+					task.Title = truncateRunes(name, 60)
+				}
 				base.Kind = event.KindTaskStarted
 				base.Task = task
 				return base, true
@@ -194,7 +203,8 @@ func bashTitle(toolInput json.RawMessage) string {
 // toolTask builds the TaskRef for a Pre/Post tool-use event. Only the tools
 // ccmon tracks (Bash → shell, Workflow → workflow) are recognized; anything
 // else returns ok=false so ParseHookInput rejects the payload. The Pre/Post
-// pair share a deterministic id via toolTaskID (identical tool_input).
+// pair share a deterministic id via toolTaskID (identical tool_input, or for
+// Workflow the normalized workflowHashInput — see its doc comment).
 func toolTask(in hookInput) (*event.TaskRef, bool) {
 	switch in.ToolName {
 	case "Bash":
@@ -205,7 +215,7 @@ func toolTask(in hookInput) (*event.TaskRef, bool) {
 		}, true
 	case "Workflow":
 		return &event.TaskRef{
-			ID:    toolTaskID(in.SessionID, in.AgentID, in.PromptID, in.ToolName, in.ToolInput),
+			ID:    toolTaskID(in.SessionID, in.AgentID, in.PromptID, in.ToolName, workflowHashInput(in.ToolInput)),
 			Type:  event.TaskWorkflow,
 			Title: workflowTitle(in.ToolInput),
 		}, true
@@ -214,16 +224,42 @@ func toolTask(in hookInput) (*event.TaskRef, bool) {
 	}
 }
 
+// workflowHashInput returns the tool_input bytes toolTaskID hashes for a
+// Workflow call. For scriptPath-invoked runs, Claude Code enriches
+// PostToolUse.tool_input with a resolved "script" field (the file's
+// contents) that PreToolUse never carries (2026-07-19 live capture; see
+// docs/api-verification-notes.md) — hashing the raw tool_input would then
+// make Pre and Post/async-re-emit derive two different task ids for the
+// same call. When scriptPath is present, only it is hashed (the script
+// content it resolves to adds no distinguishing information); otherwise the
+// tool_input is hashed unchanged.
+func workflowHashInput(toolInput json.RawMessage) json.RawMessage {
+	var ti struct {
+		ScriptPath string `json:"scriptPath"`
+	}
+	if err := json.Unmarshal(toolInput, &ti); err == nil && ti.ScriptPath != "" {
+		b, err := json.Marshal(struct {
+			ScriptPath string `json:"scriptPath"`
+		}{ti.ScriptPath})
+		if err == nil {
+			return b
+		}
+	}
+	return toolInput
+}
+
 // workflowNameRe pulls the workflow name out of the script's YAML meta block
 // (e.g. `name: 'deep-research-tiered'`) when tool_input.name is absent.
 var workflowNameRe = regexp.MustCompile(`name:\s*'([^']+)'`)
 
-// workflowTitle names a Workflow run from tool_input.name, falling back to the
-// name declared inside tool_input.script, then to a literal "workflow".
+// workflowTitle names a Workflow run from tool_input.name, falling back to
+// the name declared inside tool_input.script, then to the tool_input.
+// scriptPath basename (see scriptPathBasename), then to a literal "workflow".
 func workflowTitle(toolInput json.RawMessage) string {
 	var ti struct {
-		Name   string `json:"name"`
-		Script string `json:"script"`
+		Name       string `json:"name"`
+		Script     string `json:"script"`
+		ScriptPath string `json:"scriptPath"`
 	}
 	if err := json.Unmarshal(toolInput, &ti); err == nil {
 		if ti.Name != "" {
@@ -232,8 +268,33 @@ func workflowTitle(toolInput json.RawMessage) string {
 		if m := workflowNameRe.FindStringSubmatch(ti.Script); len(m) >= 2 {
 			return truncateRunes(m[1], 60)
 		}
+		if base := scriptPathBasename(ti.ScriptPath); base != "" {
+			return truncateRunes(base, 60)
+		}
 	}
 	return "workflow"
+}
+
+// scriptPathBasename recovers a workflow name guess from a scriptPath's file
+// name, for PreToolUse(Workflow) calls where tool_input carries only
+// scriptPath (no name or script text; see workflowHashInput's doc comment on
+// why PostToolUse can carry more). Basenames are generated as
+// "<workflow-name>-wf_<runID>.<ext>" (e.g.
+// "ccmon-doc-denetimi-wf_b3f02d8f-afb.js"); the trailing "-wf_<runID>" and
+// extension are stripped to recover "<workflow-name>". Empty scriptPath (or
+// one with nothing left after stripping) returns "".
+func scriptPathBasename(scriptPath string) string {
+	base := scriptPath
+	if i := strings.LastIndexAny(base, `/\`); i >= 0 {
+		base = base[i+1:]
+	}
+	if i := strings.LastIndex(base, "."); i > 0 {
+		base = base[:i]
+	}
+	if i := strings.LastIndex(base, "-wf_"); i >= 0 {
+		base = base[:i]
+	}
+	return base
 }
 
 // transcriptDirRe captures the workflow transcript directory that a
@@ -250,6 +311,7 @@ var transcriptDirRe = regexp.MustCompile(`Transcript dir:\s*(.+)`)
 type workflowResponse struct {
 	Status        string `json:"status"`
 	TranscriptDir string `json:"transcriptDir"`
+	WorkflowName  string `json:"workflowName"`
 }
 
 // decodeWorkflowResponse decodes toolResponse as a workflowResponse object,
@@ -273,6 +335,17 @@ func decodeWorkflowResponse(toolResponse json.RawMessage) (workflowResponse, boo
 func workflowAsyncLaunch(toolResponse json.RawMessage) bool {
 	r, ok := decodeWorkflowResponse(toolResponse)
 	return ok && r.Status == "async_launched"
+}
+
+// workflowResponseName extracts a PostToolUse(Workflow) tool_response
+// object's workflowName field (the Workflow tool's real run name). Empty for
+// non-object responses or when the field is absent.
+func workflowResponseName(toolResponse json.RawMessage) string {
+	r, ok := decodeWorkflowResponse(toolResponse)
+	if !ok {
+		return ""
+	}
+	return r.WorkflowName
 }
 
 // workflowOutputRef extracts a PostToolUse/PostToolUseFailure(Workflow)
