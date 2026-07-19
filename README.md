@@ -56,9 +56,11 @@ Prefer the terminal? Run `ccmon tui` instead of `ccmon serve` — it needs no
 server. Start a Claude Code session in any terminal or IDE and watch its
 sessions and background tasks appear live.
 
-Note: `ccmon doctor` exits non-zero until `ccmon serve` is running — the
-"serve running" line is informational, not an error, so don't be alarmed by
-the non-zero exit right after `install`.
+Note: `ccmon doctor` exits 0 once the five core checks pass (binary, hooks,
+spool writable, `~/.claude`, spool integrity). The "serve running" line is
+informational: while `ccmon serve` is down it prints as `i` (info), not `✗`,
+and never affects the exit code — so a clean install reports success even
+before you start the panel.
 
 Upgrading? Re-run `ccmon install` after updating the binary. It is idempotent
 and refreshes the hook set in place — new releases can add hooks (e.g. Workflow

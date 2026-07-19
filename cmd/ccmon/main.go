@@ -192,16 +192,23 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 		EventsDir:    eventsDir,
 		ServeFile:    serveFile,
 	})
-	allOK := true
+	// "serve running" is informational: `ccmon serve` may legitimately be down
+	// while the install itself is healthy, so it prints as `i` (info) when down
+	// and never gates the exit code. Only the 5 core checks decide pass/fail.
+	coreOK := true
 	for _, c := range checks {
 		mark := "✓" // check mark
 		if !c.OK {
-			mark = "✗" // ballot X
-			allOK = false
+			if c.Name == "serve running" {
+				mark = "i" // info — down is not a failure
+			} else {
+				mark = "✗" // ballot X
+				coreOK = false
+			}
 		}
 		fmt.Fprintf(stdout, "%s %s - %s\n", mark, c.Name, c.Detail)
 	}
-	if !allOK {
+	if !coreOK {
 		return 1
 	}
 	return 0
