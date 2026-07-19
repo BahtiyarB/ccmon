@@ -201,6 +201,32 @@ func TestTaskOutputEndpointStripsCRLF(t *testing.T) {
 	}
 }
 
+func TestRemoveServeFileMissingIsNil(t *testing.T) {
+	if err := removeServeFile(filepath.Join(t.TempDir(), "nope.json")); err != nil {
+		t.Fatalf("removeServeFile(missing) = %v, want nil", err)
+	}
+}
+
+func TestRemoveServeFileNonRetryableReturnsFast(t *testing.T) {
+	// A non-empty directory yields a non-retryable error on every platform
+	// (ENOTEMPTY / ERROR_DIR_NOT_EMPTY — not a sharing/access transient), so
+	// removeServeFile must return it at once rather than looping through its
+	// ~500ms retry budget.
+	sub := filepath.Join(t.TempDir(), "sub")
+	if err := os.MkdirAll(filepath.Join(sub, "child"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	err := removeServeFile(sub)
+	elapsed := time.Since(start)
+	if err == nil {
+		t.Fatal("removeServeFile(non-empty dir) = nil, want error")
+	}
+	if elapsed > 200*time.Millisecond {
+		t.Fatalf("removeServeFile looped %v on a non-retryable error, want immediate return", elapsed)
+	}
+}
+
 func TestListenBindsLoopbackOnly(t *testing.T) {
 	ln, err := listen(0)
 	if err != nil {

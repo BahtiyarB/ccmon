@@ -344,15 +344,20 @@ func (s *Server) cleanupStaleServe(path string) error {
 	return removeServeFile(path)
 }
 
-// removeServeFile deletes path, retrying briefly on Windows transient
-// sharing-violation errors (e.g. antivirus or indexer momentarily holding a
-// handle open on the just-written file). A missing file is not an error.
+// removeServeFile deletes path, retrying briefly only on the Windows transient
+// sharing-violation / access-denied conditions (e.g. antivirus or indexer
+// momentarily holding a handle open on the just-written file — see
+// retryableRemoveErr). A missing file is not an error; any other error class is
+// returned immediately rather than swallowed behind half a second of retries.
 func removeServeFile(path string) error {
 	var err error
 	for i := 0; i < 20; i++ {
 		err = os.Remove(path)
 		if err == nil || os.IsNotExist(err) {
 			return nil
+		}
+		if !retryableRemoveErr(err) {
+			return err
 		}
 		time.Sleep(25 * time.Millisecond)
 	}
